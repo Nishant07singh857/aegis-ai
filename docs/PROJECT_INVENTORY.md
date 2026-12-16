@@ -14,6 +14,17 @@ earlier recount date.
 **Phase 38 recount (2026-11-04, HEAD `8f3d33a`):** the headline table
 below was re-measured at that HEAD (method in the "How verified"
 column); §1/§5/§9 lines touched by the recount say so.
+**Phase 39 recount (2026-12-08, HEAD `18b6d70`):** the headline table
+below was re-measured at that HEAD with the method in the "How verified"
+column; §9 tests/docs lines touched by the recount say so. The same
+extraction method reproduces the Phase 38 baseline exactly at `8f3d33a`
+(129,085 LOC), so the deltas below are real, not method drift. Changed
+counts: backend LOC 129,085 → 129,522 (+437 = Phase 38's own diff,
+523 added / 86 deleted), backend tests 2639 → 2683 collected (+44 =
+Phase 38's new tests), docs 50 → 52 (+1 `PHASE38_FINAL_LEDGER.md`,
++1 `PHASE39_FINAL_LEDGER.md` — the ledger was staged before the docs
+count was taken, so the count matches the final committed state).
+Everything else verified unchanged.
 **Correction note (Phase 38):** `docs/PHASE37_FINAL_LEDGER.md` §8
 ("VERIFIED UNCHANGED") was measured at `941a13b`, NOT at the Phase 37
 commit `8f3d33a` — the same failure mode as the Phase 36 fix-up (a
@@ -26,24 +37,24 @@ the correction lives here and in the Phase 38 ledger.
 
 | Metric | Count | How verified |
 |---|---|---|
-| Backend Python files (`backend/app/`) | 461 | `git ls-tree -r --name-only 8f3d33a -- backend/app` (Phase 38 recount 2026-11-04, at HEAD — unchanged since the Phase 36 fix-up) |
-| Backend LOC (`backend/app/**/*.py`) | 129,085 | `git archive 8f3d33a backend/app` + `wc -l` over `*.py` (Phase 38 recount 2026-11-04, at HEAD — 128,611 was HEAD 9bcc587; +474 in Phase 37) |
-| Frontend TS/TSX LOC (app+components+lib) | ~31,437 | `wc -l` over `frontend/{app,components,lib}/**/*.{ts,tsx}` (Phase 38 recount 2026-11-04 — ~31,430 was the 2026-10-20 snapshot) |
-| API endpoints | **212** (210 HTTP + 2 WebSocket) | AST count of `@router`/`@app` method decorators at HEAD 8f3d33a (Phase 38 recount 2026-11-04). Grep gives 213 matches; the 213th is a FALSE POSITIVE — `@app.get("/items")` inside the `get_db()` docstring in `backend/app/db/base.py:643`, not a real route. The old "211" came from the same grep at an earlier HEAD (212 matches − 1 false positive); at this HEAD the real count is 212. |
-| Agent classes (BaseAgent subclasses) | **41** in 9 families | grep `class …(BaseAgent)` per family dir |
-| DB tables | **34** (30 explicit `__tablename__` + User/ApiKey/AuditLog/RevokedApiKey auto-named) | grep across `backend/app` (Phase 38 recount 2026-11-04, at HEAD — unchanged since the Phase 36 fix-up; 30 unique `__tablename__` values + 4 auto-named model classes) |
-| Alembic migrations | **15 files** (001, 005–018) | `ls backend/alembic/versions/` (Phase 38 recount 2026-11-04, at HEAD — unchanged since the Phase 36 fix-up) |
-| Vision detectors on disk | 16 modules; **10 wired live** | `vision/runtime.py` imports + docstring |
-| Frontend page routes | **34** | `find app -name page.tsx` |
-| Frontend component files | 55 | `find components -name '*.tsx'` |
-| Graphics templates | **16 registered + 9 animated story graphics** | `components/graphics/registry.ts` TEMPLATES (16 ids) + `animated/*.tsx` (9); `templates/` holds 20 files (16 templates + 4 `_`-helpers, not registered); 35 files under `components/graphics/` in total (Phase 36 recount) |
-| Backend tests | **2639 collected** (pytest --collect-only; 0 collection errors with the dossier file ignored — see §9) | pytest + grep (Phase 38 recount 2026-11-04, at HEAD — 2587 was HEAD 9bcc587; +52 in Phase 37) |
-| Docs | 50 top-level tracked `docs/*.md` | `git ls-files ":(glob)docs/*.md"` (Phase 38 recount 2026-11-04, at HEAD — 49 was HEAD 9bcc587; +1 `PHASE37_FINAL_LEDGER.md`) |
-| Piper voices installed | 2 (Hindi `hi_IN-pratham-medium`, English `en_US-amy-medium`) | `.local-voices/` |
-| Commentary modes | 5 | `audio/commentary_modes.py` |
-| Feed event types (NormalizedEvent) | 17 | `feed_adapter/schemas.py` `FeedEventType` (Phase 36 recount; +2 Phase-24 spotter types) |
-| Anti-cheat checks registered | 14 (**3 live**, 11 disabled-with-reason) | `vision_intelligence/anti_cheat.py` |
-| Training notebooks | 5 | `ls notebooks/` |
+| Backend Python files (`backend/app/`) | 461 | `git ls-tree -r --name-only 18b6d70 -- backend/app` (Phase 39 recount 2026-12-08, at HEAD — unchanged since the Phase 38 recount) |
+| Backend LOC (`backend/app/**/*.py`) | 129,522 | `git archive 18b6d70 backend/app` + `wc -l` over `*.py` (Phase 39 recount 2026-12-08, at HEAD — 129,085 was HEAD 8f3d33a; +437 is Phase 38's own diff, 523 added / 86 deleted; same method at 8f3d33a reproduces 129,085 exactly) |
+| Frontend TS/TSX LOC (app+components+lib) | 31,437 | `wc -l` over `frontend/{app,components,lib}/**/*.{ts,tsx}` (Phase 39 recount 2026-12-08 — exact same total as the Phase 38 "~31,437", so the `~` is now confirmed exact) |
+| API endpoints | **212** (210 HTTP + 2 WebSocket) | AST count of `@router`/`@app` method decorators at HEAD 18b6d70 (Phase 39 recount 2026-12-08, at HEAD — unchanged since the Phase 38 recount). Grep gives 213 matches; the 213th is a FALSE POSITIVE — `@app.get("/items")` inside the `get_db()` docstring in `backend/app/db/base.py:643`, not a real route. |
+| Agent classes (BaseAgent subclasses) | **41** in 9 families | grep `class …(BaseAgent)` per family dir (Phase 39 recount 2026-12-08 — unchanged) |
+| DB tables | **34** (30 explicit `__tablename__` + User/ApiKey/AuditLog/RevokedApiKey auto-named) | grep across `backend/app` (Phase 39 recount 2026-12-08, at HEAD — unchanged since the Phase 38 recount; 30 unique `__tablename__` values + 4 auto-named model classes) |
+| Alembic migrations | **15 files** (001, 005–018) | `ls backend/alembic/versions/` (Phase 39 recount 2026-12-08, at HEAD — unchanged since the Phase 38 recount) |
+| Vision detectors on disk | 16 modules; **10 wired live** | `vision/runtime.py` imports + docstring (Phase 39 recount 2026-12-08 — unchanged; 18 `.py` files in `vision/detectors/` including `__init__.py` and `base_detector.py`, the base class, = 16 detector modules; `git diff 8f3d33a HEAD -- backend/app/vision/detectors/` is empty) |
+| Frontend page routes | **34** | `find app -name page.tsx` (Phase 39 recount 2026-12-08 — unchanged) |
+| Frontend component files | 55 | `find components -name '*.tsx'` (Phase 39 recount 2026-12-08 — unchanged) |
+| Graphics templates | **16 registered + 9 animated story graphics** | `components/graphics/registry.ts` TEMPLATES (16 ids) + `animated/*.tsx` (9); `templates/` holds 20 files (16 templates + 4 `_`-helpers, not registered); 35 files under `components/graphics/` in total (Phase 39 recount 2026-12-08 — unchanged) |
+| Backend tests | **2683 collected** (pytest --collect-only; 0 collection errors with the dossier file ignored — see §9) | pytest + grep (Phase 39 recount 2026-12-08, at HEAD — 2639 was HEAD 8f3d33a; +44 is Phase 38's new tests: W1 15 + W3 20 + W4 9; matches the Dec 8 full-suite collection count) |
+| Docs | 52 top-level tracked `docs/*.md` | `git ls-files ":(glob)docs/*.md"` (Phase 39 recount 2026-12-08, at HEAD — 50 was HEAD 8f3d33a; +1 `PHASE38_FINAL_LEDGER.md` at the Phase 38 commit, +1 `PHASE39_FINAL_LEDGER.md` staged before the count was taken) |
+| Piper voices installed | 2 (Hindi `hi_IN-pratham-medium`, English `en_US-amy-medium`) | `.local-voices/` (Phase 39 recount 2026-12-08 — unchanged) |
+| Commentary modes | 5 | `audio/commentary_modes.py` (Phase 39 recount 2026-12-08 — unchanged) |
+| Feed event types (NormalizedEvent) | 17 | `feed_adapter/schemas.py` `FeedEventType` (Phase 39 recount 2026-12-08 — unchanged) |
+| Anti-cheat checks registered | 14 (**3 live**, 11 disabled-with-reason) | `vision_intelligence/anti_cheat.py` (Phase 39 recount 2026-12-08 — unchanged; AST count `LIVE_CHECKS` = 3, `DISABLED_CHECKS` = 11) |
+| Training notebooks | 5 | `ls notebooks/` (Phase 39 recount 2026-12-08 — unchanged) |
 
 ---
 
@@ -232,11 +243,11 @@ files (`_hooks.ts`, `animated.css`, `index.ts`, `types.ts`); `registry.ts` +
 
 ## 9. Tests & docs & infra
 
-- **Tests:** Phase 38 recount (2026-11-04, at HEAD `8f3d33a`): `pytest --collect-only` = **2639 tests collected, 0 collection errors** when `tests/unit/test_dossier_pdf.py` is ignored (run with `-o addopts=""` because the system Python lacks pytest-cov, which `tests/pytest.ini` requests). Without the ignore the same 2639 collect plus **1 collection error** in that file — `fpdf`/`fpdf2` is not installed in this VM, so the dossier-PDF tests cannot be collected here (same handling as the gate's measurement). Full-run outcome counts will differ from the collected count by the module-level `fakeredis` collection skip (see the guard test in `test_phase36_w5_low_backlog.py`, L-9 note).
-- **Docs (50 top-level tracked `docs/*.md`, Phase 38 recount 2026-11-04, HEAD `8f3d33a`):** VISUAL_BROADCAST_BIBLE, PRD_GAP_ANALYSIS, PHASE22_FINAL_LEDGER,
+- **Tests:** Phase 39 recount (2026-12-08, at HEAD `18b6d70`): `pytest --collect-only` = **2683 tests collected, 0 collection errors** when `tests/unit/test_dossier_pdf.py` is ignored (run with `-o addopts=""` because the system Python lacks pytest-cov, which `tests/pytest.ini` requests). Without the ignore the same 2683 collect plus **1 collection error** in that file — `fpdf`/`fpdf2` is not installed in this VM, so the dossier-PDF tests cannot be collected here (same handling as the gate's measurement). 2639 was HEAD `8f3d33a`; +44 is Phase 38's new tests. Full-run outcome counts will differ from the collected count by the module-level `fakeredis` collection skip (see the guard test in `test_phase36_w5_low_backlog.py`, L-9 note).
+- **Docs (52 top-level tracked `docs/*.md`, Phase 39 recount 2026-12-08, HEAD `18b6d70`):** VISUAL_BROADCAST_BIBLE, PRD_GAP_ANALYSIS, PHASE22_FINAL_LEDGER,
   PHASE31_FINAL_LEDGER, PHASE32_FINAL_LEDGER, PHASE33_FINAL_LEDGER,
   PHASE34_FINAL_LEDGER, PHASE35_FINAL_LEDGER, PHASE36_FINAL_LEDGER,
-  PHASE37_FINAL_LEDGER,
+  PHASE37_FINAL_LEDGER, PHASE38_FINAL_LEDGER, PHASE39_FINAL_LEDGER,
   API_KEY_REVOCATION_RUNBOOK,
   BETTER_THAN_KRAFTON, BGMI_TERMS_AZ, BGMI_EXPERT_PROMPTS, AI_STORYTELLER,
   ANIMATED_GRAPHICS, GRAPHICS, DIRECTOR, ROLES, CLUSTER, STREAMING, AUDIO, VISION,
