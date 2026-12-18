@@ -18,7 +18,7 @@ from app.broadcast.transition_controller import (
 )
 from app.broadcast.audio_mixer import AudioMixer, AudioChannel
 from app.broadcast.replay_controller import (
-    ReplayController, ReplayState
+    ReplayController, ReplayState, ReplayClip
 )
 from app.broadcast.recording_manager import (
     RecordingManager, RecordingStatus
@@ -554,193 +554,176 @@ class TestSceneManager:
 @pytest.mark.integration
 @pytest.mark.broadcast
 class TestReplayController:
-    """Test Replay Controller"""
-    
+    """Test Replay Controller against its REAL API (Phase 40 C1 rewrite).
+
+    The previous 17 tests targeted an aspirational API
+    (start_buffer/create_clip/queue_replay/play_replay/set_speed/...)
+    that never existed in app/broadcast/replay_controller.py. These
+    tests cover what actually exists: record_frame /
+    get_buffer_duration (rolling 30 s timestamp buffer),
+    trigger_replay (queues a ReplayClip in _pending_replays),
+    auto_replay_if_worthy (score >= 80), and get_stats.
+
+    SLEEP GUARD (mandatory): trigger_replay with an OBS client sleeps
+    min(duration/slow_motion, 15) s in _execute_obs_replay. The
+    default fixture therefore passes obs_client=None (no sleep at
+    all), and the two OBS-wired tests use a 0.01 s duration so the
+    real sleep is ~10 ms, never seconds.
+    """
+
     @pytest.fixture
-    def mock_obs(self):
-        """Create mock OBS client"""
+    def replay_controller(self):
+        """Replay controller with NO OBS client (sleep guard, see above)."""
+        return ReplayController(obs_client=None)
+
+    def test_initial_state_is_idle(self, replay_controller):
+        assert replay_controller.state == ReplayState.IDLE
+        assert replay_controller.get_stats()["pending_replays"] == 0
+
+    def test_replay_state_values(self):
+        assert [st.value for st in ReplayState] == [
+            "idle", "buffering", "playing", "exporting",
+        ]
+
+    def test_record_frame_buffers_timestamps(self, replay_controller):
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1005.0)
+        replay_controller.record_frame("feed_1", timestamp=1010.0)
+        assert replay_controller.get_buffer_duration("feed_1") == 10.0
+
+    def test_record_frame_trims_beyond_30s_window(self, replay_controller):
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1020.0)
+        # Cutoff is now 1035-30=1005, so the 1000.0 frame is trimmed.
+        replay_controller.record_frame("feed_1", timestamp=1035.0)
+        assert replay_controller.get_buffer_duration("feed_1") == 15.0
+
+    def test_get_buffer_duration_empty_and_single_frame(self, replay_controller):
+        assert replay_controller.get_buffer_duration("nope") == 0.0
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        assert replay_controller.get_buffer_duration("feed_1") == 0.0
+
+    def test_buffers_are_per_feed(self, replay_controller):
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1012.0)
+        replay_controller.record_frame("feed_2", timestamp=1000.0)
+        replay_controller.record_frame("feed_2", timestamp=1003.0)
+        assert replay_controller.get_buffer_duration("feed_1") == 12.0
+        assert replay_controller.get_buffer_duration("feed_2") == 3.0
+        assert replay_controller.get_stats()["buffer_feeds"] == 2
+
+    @pytest.mark.asyncio
+    async def test_trigger_replay_queues_clip_and_returns_id(self, replay_controller):
+        clip_id = await replay_controller.trigger_replay(
+            feed_id="feed_1", duration_seconds=8.0, slow_motion=0.5,
+            fight_id="fight_1", highlight_type="clutch",
+        )
+        assert clip_id is not None and clip_id.startswith("replay_")
+        assert len(replay_controller._pending_replays) == 1
+        clip = replay_controller._pending_replays[0]
+        assert clip.clip_id == clip_id
+        assert clip.source_feed == "feed_1"
+        assert clip.fight_id == "fight_1"
+        assert clip.highlight_type == "clutch"
+        assert clip.slow_motion_factor == 0.5
+        assert clip.end_timestamp - clip.start_timestamp == pytest.approx(8.0, abs=0.1)
+        # No OBS client: nothing plays, state stays IDLE.
+        assert replay_controller.state == ReplayState.IDLE
+
+    @pytest.mark.asyncio
+    async def test_trigger_replay_defaults(self, replay_controller):
+        clip_id = await replay_controller.trigger_replay(feed_id="feed_9")
+        assert clip_id is not None
+        clip = replay_controller._pending_replays[0]
+        assert clip.highlight_type == "clutch"
+        assert clip.slow_motion_factor == 0.5
+        assert clip.fight_id is None
+        assert clip.end_timestamp - clip.start_timestamp == pytest.approx(8.0, abs=0.1)
+
+    @pytest.mark.asyncio
+    async def test_trigger_replay_queues_in_order(self, replay_controller):
+        await replay_controller.trigger_replay(feed_id="feed_1", fight_id="first")
+        await replay_controller.trigger_replay(feed_id="feed_2", fight_id="second")
+        assert [c.fight_id for c in replay_controller._pending_replays] == [
+            "first", "second",
+        ]
+        assert replay_controller.get_stats()["pending_replays"] == 2
+
+    @pytest.mark.asyncio
+    async def test_trigger_replay_while_playing_still_queues(self, replay_controller):
+        replay_controller.state = ReplayState.PLAYING
+        clip_id = await replay_controller.trigger_replay(feed_id="feed_1")
+        assert clip_id is not None
+        assert len(replay_controller._pending_replays) == 1
+
+    @pytest.mark.asyncio
+    async def test_trigger_replay_with_obs_switches_scene(self):
         obs = AsyncMock()
-        obs.send_command = AsyncMock(return_value=OBSResponse(success=True, data={}))
-        obs.switch_scene = AsyncMock(return_value=True)
-        return obs
-    
-    @pytest.fixture
-    def replay_controller(self, mock_obs):
-        """Create replay controller"""
-        return ReplayController(mock_obs)
-    
-    @pytest.mark.asyncio
-    async def test_start_buffer(self, replay_controller):
-        """Test starting replay buffer"""
-        result = await replay_controller.start_buffer()
-        
-        assert result is True
-        assert replay_controller.state == ReplayState.RECORDING
-        assert replay_controller.replay_buffer_start > 0
-    
-    @pytest.mark.asyncio
-    async def test_stop_buffer(self, replay_controller):
-        """Test stopping replay buffer"""
-        replay_controller.state = ReplayState.RECORDING
-        
-        result = await replay_controller.stop_buffer()
-        
-        assert result is True
-        assert replay_controller.state == ReplayState.STOPPED
-    
-    @pytest.mark.asyncio
-    async def test_save_buffer(self, replay_controller):
-        """Test saving replay buffer"""
-        result = await replay_controller.save_buffer()
-        
-        assert result is not None
-        assert result.startswith("replay_")
-    
-    def test_create_clip(self, replay_controller):
-        """Test creating a replay clip"""
-        clip = replay_controller.create_clip(
-            title="Epic Squad Wipe",
-            start_offset=-8.0,
-            duration=12.0,
-            excitement=0.88,
+        obs.set_current_scene = AsyncMock(return_value=True)
+        controller = ReplayController(obs_client=obs)
+        # Sleep guard: 0.01 s at 1.0x => _execute_obs_replay sleeps ~10 ms.
+        clip_id = await controller.trigger_replay(
+            feed_id="feed_1", duration_seconds=0.01, slow_motion=1.0,
         )
-        
-        assert clip is not None
-        assert clip.title == "Epic Squad Wipe"
-        assert clip.duration_ms == 12000
-        assert clip.excitement_score == 0.88
-        assert clip.replay_value == 0.88
-        assert clip.played is False
-        assert clip.play_count == 0
-    
-    def test_create_clip_auto_queue(self, replay_controller):
-        """Test clip auto-queuing for exciting moments"""
-        clip = replay_controller.create_clip(
-            title="Super Exciting Moment",
-            excitement=0.85,  # Above 0.6 threshold
+        assert clip_id is not None
+        obs.set_current_scene.assert_awaited_once_with("Replay_Scene")
+        assert controller.state == ReplayState.IDLE
+
+    @pytest.mark.asyncio
+    async def test_trigger_replay_obs_error_returns_to_idle(self):
+        obs = AsyncMock()
+        obs.set_current_scene = AsyncMock(side_effect=RuntimeError("OBS down"))
+        controller = ReplayController(obs_client=obs)
+        clip_id = await controller.trigger_replay(
+            feed_id="feed_1", duration_seconds=0.01, slow_motion=1.0,
         )
-        
-        assert clip.clip_id in replay_controller.replay_queue
-    
-    def test_create_clip_not_queued_low_excitement(self, replay_controller):
-        """Test clip not queued for low excitement"""
-        clip = replay_controller.create_clip(
-            title="Boring Moment",
-            excitement=0.3,
-        )
-        
-        assert clip.clip_id not in replay_controller.replay_queue
-    
-    def test_queue_replay(self, replay_controller):
-        """Test queuing a replay"""
-        clip = replay_controller.create_clip("Test Clip", excitement=0.7)
-        
-        # Manually queue (even though auto-queued)
-        result = replay_controller.queue_replay(clip.clip_id)
-        
-        assert result is True
-    
-    def test_queue_replay_invalid(self, replay_controller):
-        """Test queuing invalid replay"""
-        result = replay_controller.queue_replay("invalid_clip_id")
-        assert result is False
-    
-    def test_get_next_replay(self, replay_controller):
-        """Test getting next replay from queue"""
-        clip = replay_controller.create_clip("Clip 1", excitement=0.7)
-        replay_controller.queue_replay(clip.clip_id)
-        
-        next_clip = replay_controller.get_next_replay()
-        
-        assert next_clip is not None
-        assert next_clip.title == "Clip 1"
-        assert len(replay_controller.replay_queue) == 0
-    
-    def test_get_next_replay_empty(self, replay_controller):
-        """Test getting next replay from empty queue"""
-        next_clip = replay_controller.get_next_replay()
-        assert next_clip is None
-    
+        # The clip is still queued and an id returned; state recovers.
+        assert clip_id is not None
+        assert len(controller._pending_replays) == 1
+        assert controller.state == ReplayState.IDLE
+
     @pytest.mark.asyncio
-    async def test_play_replay(self, replay_controller):
-        """Test playing a replay"""
-        clip = replay_controller.create_clip("Test Clip", excitement=0.7)
-        
-        result = await replay_controller.play_replay(clip.clip_id, speed=0.5)
-        
-        assert result is True
-        assert replay_controller.state == ReplayState.PLAYING
-        assert replay_controller.active_clip is not None
-        assert replay_controller.playback_speed == 0.5
-        assert clip.played is True
-        assert clip.play_count == 1
-    
+    async def test_auto_replay_below_threshold(self, replay_controller):
+        assert await replay_controller.auto_replay_if_worthy(79.0, "feed_1") is False
+        assert await replay_controller.auto_replay_if_worthy(0.0, "feed_1") is False
+        assert replay_controller._pending_replays == []
+
     @pytest.mark.asyncio
-    async def test_play_replay_invalid(self, replay_controller):
-        """Test playing invalid replay"""
-        result = await replay_controller.play_replay("invalid_id")
-        assert result is False
-    
+    async def test_auto_replay_at_threshold_is_squad_wipe(self, replay_controller):
+        assert await replay_controller.auto_replay_if_worthy(
+            80.0, "feed_1", fight_id="fight_80") is True
+        clip = replay_controller._pending_replays[0]
+        assert clip.highlight_type == "squad_wipe"
+        assert clip.slow_motion_factor == 0.4
+        assert clip.fight_id == "fight_80"
+        assert clip.end_timestamp - clip.start_timestamp == pytest.approx(10.0, abs=0.1)
+
     @pytest.mark.asyncio
-    async def test_stop_replay(self, replay_controller):
-        """Test stopping replay"""
-        clip = replay_controller.create_clip("Test Clip")
-        await replay_controller.play_replay(clip.clip_id)
-        
-        result = await replay_controller.stop_replay()
-        
-        assert result is True
-        assert replay_controller.state == ReplayState.STOPPED
-        assert replay_controller.active_clip is None
-    
-    @pytest.mark.asyncio
-    async def test_set_speed(self, replay_controller):
-        """Test setting replay playback speed"""
-        clip = replay_controller.create_clip("Test Clip")
-        await replay_controller.play_replay(clip.clip_id)
-        
-        # Valid speeds
-        result = await replay_controller.set_speed(0.25)
-        assert result is True
-        assert replay_controller.playback_speed == 0.25
-        
-        result = await replay_controller.set_speed(2.0)
-        assert result is True
-        assert replay_controller.playback_speed == 2.0
-        
-        # Invalid speeds should be clamped
-        result = await replay_controller.set_speed(0.1)
-        assert replay_controller.playback_speed == 0.25  # Clamped to min
-        
-        result = await replay_controller.set_speed(3.0)
-        assert replay_controller.playback_speed == 2.0  # Clamped to max
-    
-    @pytest.mark.asyncio
-    async def test_set_replay_angle(self, replay_controller):
-        """Test setting replay angle"""
-        clip = replay_controller.create_clip("Test Clip")
-        await replay_controller.play_replay(clip.clip_id)
-        
-        result = await replay_controller.set_replay_angle("overhead")
-        
-        assert result is True
-        assert clip.angle == "overhead"
-    
-    @pytest.mark.asyncio
-    async def test_set_replay_angle_no_active(self, replay_controller):
-        """Test setting angle when no replay active"""
-        result = await replay_controller.set_replay_angle("player_pov")
-        assert result is False
-    
+    async def test_auto_replay_high_score_is_clutch(self, replay_controller):
+        assert await replay_controller.auto_replay_if_worthy(95.0, "feed_1") is True
+        assert replay_controller._pending_replays[0].highlight_type == "clutch"
+
+    def test_replay_clip_defaults(self):
+        clip = ReplayClip(clip_id="c1", start_timestamp=0.0,
+                          end_timestamp=8.0, source_feed="feed_1")
+        assert clip.fight_id is None
+        assert clip.highlight_type == "general"
+        assert clip.slow_motion_factor == 1.0
+        assert clip.excitement_score == 0.0
+        assert clip.metadata == {}
+
     def test_get_stats(self, replay_controller):
-        """Test getting replay controller statistics"""
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1010.0)
         stats = replay_controller.get_stats()
-        
-        assert stats["state"] == "stopped"
-        assert stats["buffer_active"] is False
-        assert stats["total_clips"] == 0
-        assert stats["queue_size"] == 0
-        assert stats["total_played"] == 0
+        assert stats == {
+            "state": "idle",
+            "total_replays": 0,
+            "pending_replays": 0,
+            "completed_replays": 0,
+            "buffer_feeds": 1,
+            "buffer_durations": {"feed_1": 10.0},
+        }
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1125,9 +1108,11 @@ class TestBroadcastWorkflow:
         await audio_mixer.add_source("Background Music", AudioChannel.MUSIC, 0.3)
         assert len(audio_mixer.sources) == 3
         
-        # Start replay buffer
-        await replay_controller.start_buffer()
-        assert replay_controller.state == ReplayState.RECORDING
+        # Replay buffer (real API): record frame timestamps per feed.
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1010.0)
+        assert replay_controller.get_buffer_duration("feed_1") == 10.0
+        assert replay_controller.state == ReplayState.IDLE
         
         # Start recording
         rec_id = await recording_manager.start_recording(
@@ -1150,13 +1135,15 @@ class TestBroadcastWorkflow:
         await scene_manager.switch_to("Main Camera")
         assert scene_manager.active_scene == "Main Camera"
         
-        # Create and play replay
-        clip = replay_controller.create_clip("Test Highlight", excitement=0.8)
-        await replay_controller.play_replay(clip.clip_id)
-        assert replay_controller.state == ReplayState.PLAYING
-        
-        await replay_controller.stop_replay()
-        assert replay_controller.state == ReplayState.STOPPED
+        # Trigger a replay (real API). Sleep guard: 0.01 s at 1.0x, so
+        # _execute_obs_replay's sleep is ~10 ms even with a mock OBS.
+        clip_id = await replay_controller.trigger_replay(
+            feed_id="feed_1", duration_seconds=0.01, slow_motion=1.0,
+            fight_id="fight_1", highlight_type="clutch",
+        )
+        assert clip_id is not None and clip_id.startswith("replay_")
+        assert replay_controller.state == ReplayState.IDLE
+        assert len(replay_controller._pending_replays) == 1
         
         # Switch to match end
         await scene_manager.switch_to("Match End")
@@ -1166,10 +1153,6 @@ class TestBroadcastWorkflow:
         await recording_manager.stop_recording()
         assert recording_manager.is_recording() is False
         
-        # Stop replay buffer
-        await replay_controller.stop_buffer()
-        assert replay_controller.state == ReplayState.STOPPED
-        
         # Verify all managers have correct stats
         scene_stats = scene_manager.get_stats()
         assert scene_stats["scene_count"] >= 10
@@ -1178,8 +1161,10 @@ class TestBroadcastWorkflow:
         assert audio_stats["sources"] == 3
         
         replay_stats = replay_controller.get_stats()
-        assert replay_stats["total_clips"] == 1
-        assert replay_stats["total_played"] == 1
+        assert replay_stats["state"] == "idle"
+        assert replay_stats["pending_replays"] == 1
+        assert replay_stats["buffer_feeds"] == 1
+        assert replay_stats["buffer_durations"] == {"feed_1": 10.0}
         
         rec_stats = recording_manager.get_stats()
         assert rec_stats["total_recordings"] == 1

@@ -219,6 +219,18 @@ letterbox-vs-plain-resize distribution shift (hybrid OCR fallback covers misses)
 and any 720p re-measurement. The real `best.onnx` graph has never been seen —
 step (2) is a real gate, not a formality.
 
+> **CORRECTION (2026-12-17, Track A):** the real best.onnx was
+> smoke-tested — input `[1,3,384,384]`, outputs `dets (1,300,4)` +
+> `labels (1,300,2)`. The dataset is SINGLE class
+> (`killfeed_entry` + background); the `labels (1,Q,3)`
+> panel+entry+bg expectation above was wrong. Letterbox preprocess
+> measured max score ~0.005 on real entry frames; direct
+> stretch-resize + ImageNet norm measured max logit 1.38
+> (sigmoid ~0.80) with correct entry-row boxes. Registry `killfeed`
+> flipped to `rfdetr` (classes `["killfeed_entry"]`,
+> `normalize_imagenet=True`, `input_size=(384,384)`); the text above
+> is kept as the historical Phase-33 record.
+
 ## 5. Low doc/comment batch
 
 Only 6 files touched; **no logic changed anywhere** (QA re-read every diff hunk):

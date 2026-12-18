@@ -28,8 +28,8 @@ import structlog
 from ..base_agent import BaseAgent, AgentConfig, AgentPriority
 from ...core.event_bus import EventBus, EventRecord, EventPriority
 from ...config import settings
-from .pov_selector import POVSelector, POVCandidate, FeedType
-from .cinematic_controller import CinematicController, CameraMovement as CameraMode, TransitionType
+from .pov_selector import POVSelector, POVCandidate, FeedType, CameraMode as POVCameraMode
+from .cinematic_controller import CinematicController, TransitionType
 from .safety_controller import SafetyController
 from .playbook_manager import PlaybookManager
 
@@ -89,11 +89,21 @@ class BroadcastScene:
     team_id: Optional[str] = None
     player_id: Optional[str] = None
     fight_id: Optional[str] = None
-    camera_mode: CameraMode = CameraMode.TRACKING
+    # POV selector's CameraMode (same enum POVCandidate carries) — NOT
+    # cinematic_controller.CameraMovement, a different enum whose
+    # values (tracking/pan/dolly) are not POV camera modes.
+    camera_mode: POVCameraMode = POVCameraMode.FOLLOW
     transition: TransitionType = TransitionType.CUT
     started_at: float = field(default_factory=time.time)
     duration: float = 0.0
     reason: str = ""
+    # Carried from the POVCandidate that produced this scene.
+    # is_clutch is read by SafetyController.validate_switch (clutch /
+    # final-zone locks). priority_score is carried for scene-state
+    # honesty only: it currently has no readers, and get_current_scene
+    # exposes neither field.
+    is_clutch: bool = False
+    priority_score: float = 0.0
 
 @dataclass
 class DirectorState:
@@ -662,6 +672,8 @@ class ObserverDirector(BaseAgent):
             camera_mode=candidate.camera_mode,
             transition=transition,
             reason=reason,
+            is_clutch=candidate.is_clutch,
+            priority_score=candidate.priority_score,
         )
         
         # Safety check
@@ -739,7 +751,7 @@ class ObserverDirector(BaseAgent):
             priority_score=100,
             reason=reason,
             is_clutch=True,
-            camera_mode=CameraMode.TRACKING,
+            camera_mode=POVCameraMode.CLUTCH,
         )
         
         await self._switch_feed(candidate, reason)
@@ -797,9 +809,17 @@ class ObserverDirector(BaseAgent):
     
     async def _cinematic_shot(self, mode: str, reason: str) -> None:
         """Switch to a cinematic camera shot"""
+        # POVCandidate.camera_mode is pov_selector.CameraMode. A mode
+        # string naming only a cinematic CameraMovement (tracking,
+        # slow_pan, dolly, ...) has no POV equivalent — fall back to
+        # CINEMATIC instead of putting the wrong enum in the candidate.
+        try:
+            camera_mode = POVCameraMode(mode) if mode else POVCameraMode.ORBIT
+        except ValueError:
+            camera_mode = POVCameraMode.CINEMATIC
         candidate = POVCandidate(
             feed_type=FeedType.CINEMATIC,
-            camera_mode=CameraMode(mode) if mode else CameraMode.ORBIT,
+            camera_mode=camera_mode,
             priority_score=60,
             reason=reason,
         )

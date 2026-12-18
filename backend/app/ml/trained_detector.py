@@ -50,15 +50,20 @@ Expected model formats:
       silently drop extra classes a query scores on), cxcywh→xyxy
       in model-input pixels. Needs normalize_imagenet=True and
       input_size matching the training resolution (384 for
-      RFDETRNano default).
-      GATING (Phase 33 W4): "rfdetr" is opt-in ONLY — it activates
-      when a caller explicitly sets decode_mode="rfdetr" (plus
-      normalize_imagenet=True, input_size=(384, 384)). The registry
-      default for "killfeed" stays "yolov8" (the YOLO26 fallback)
-      until a real best.onnx has been smoke-tested; without that
-      file nothing on the live path changes. There is deliberately
-      NO best.onnx in this repo and this patch must not be read
-      as live RF-DETR wiring.
+      RFDETRNano default). Preprocess is a direct STRETCH-resize to
+      input_size (no letterbox — see _preprocess).
+      SMOKE-TESTED 2026-12-17 against the real best.onnx
+      (107,641,697 B, fp32, opset 17, input [1,3,384,384], outputs
+      dets (1,300,4) + labels (1,300,2)): the training dataset is
+      SINGLE class, so labels x2 = killfeed_entry + background —
+      the earlier "(1,Q,3)" contract (panel+entry+bg) was wrong.
+      Letterbox preprocess gave max score ~0.005 on real entry
+      frames; stretch-resize + ImageNet norm gave max logit 1.38
+      (sigmoid ~0.80) with correct entry-row boxes. The registry
+      "killfeed" entry therefore now selects rfdetr with classes
+      ["killfeed_entry"]; without VISION_MODEL_PATH pointing at a
+      real file nothing on the live path changes (heuristic
+      fallback). There is deliberately NO best.onnx in this repo.
 
 Honest limits (stated, not hidden):
     - decode_mode must match the model that produced the .onnx. The
@@ -91,12 +96,23 @@ DEFAULT_CLASSES = [
     "knock_animation",
 ]
 
-#: Classes of the Phase-15 kill-feed pipeline (killfeed_detection/):
+#: Classes of the Phase-15 YOLO kill-feed pipeline (killfeed_detection/):
 #: ``killfeed_panel`` = whole feed region (OCR crop target),
 #: ``killfeed_entry`` = one kill row (per-row OCR crop).
 #: Order must match DatasetConfig.class_names in killfeed_detection/dataset.py.
+#: This stays the 2-class contract for the yolov8/YOLO26 decode path;
+#: the RF-DETR model below is a DIFFERENT, single-class contract.
 KILLFEED_DEFAULT_CLASSES = [
     "killfeed_panel",
+    "killfeed_entry",
+]
+
+#: Classes of the trained RF-DETR kill-feed model (best.onnx,
+#: smoke-tested 2026-12-17): the Kaggle dataset is SINGLE class, so
+#: labels (B,Q,2) = [killfeed_entry, background] and class_id 0 is
+#: the entry row — NOT killfeed_panel. There is no panel output;
+#: panel localisation remains the heuristic OCR region's job.
+KILLFEED_RFDETR_CLASSES = [
     "killfeed_entry",
 ]
 
@@ -132,10 +148,11 @@ class TrainedDetectorConfig:
     #   direct : pre-decoded (B, N, 6) xyxy+conf+class_id passthrough
     #   rfdetr : RF-DETR exports — dets (B,Q,4) normalized cxcywh +
     #            labels (B,Q,C) logits, background = last slot.
-    #            Requires normalize_imagenet=True. OPT-IN ONLY: no
-    #            registry default selects it (see registry.py); it
-    #            activates only when explicitly configured, so the
-    #            live path is unchanged while best.onnx is absent.
+    #            Requires normalize_imagenet=True and stretch-resize
+    #            preprocess (no letterbox). Registry "killfeed"
+    #            selects it since the 2026-12-17 best.onnx smoke
+    #            test (single class: labels (1,300,2)); still inert
+    #            while VISION_MODEL_PATH is unset/missing.
     #   ImageNet mean/std for RF-DETR exports
     #   (rfdetr/export/_runtime/preprocess.py).
     normalize_imagenet: bool = False  # True for RF-DETR exports only
@@ -244,7 +261,7 @@ class TrainedDetector:
     def get_detection_regions(
         self, frame_width: int, frame_height: int
     ) -> List[DetectionBox]:
-        """The trained model scans the full frame (letterboxed internally)."""
+        """The trained model scans the full frame (resized internally)."""
         return [
             DetectionBox(
                 x=0.0, y=0.0,
@@ -341,10 +358,25 @@ class TrainedDetector:
 
     # ── preprocessing ───────────────────────────────────────────────
 
-    def _preprocess(self, frame: np.ndarray) -> Tuple[np.ndarray, float, Tuple[float, float]]:
+    def _preprocess(
+        self, frame: np.ndarray
+    ) -> Tuple[np.ndarray, Tuple[float, float], Tuple[float, float]]:
         """
-        Letterbox BGR frame to input_size → (1,3,H,W) float32 RGB /255.
-        Returns (tensor, scale, (pad_x, pad_y)).
+        BGR frame → (1,3,H,W) float32 RGB /255 at input_size.
+        Returns (tensor, (scale_x, scale_y), (pad_x, pad_y)) where
+        scale maps frame pixels to model-input pixels per axis.
+
+        decode_mode="rfdetr": direct STRETCH-resize to input_size,
+        no letterbox, pad (0, 0), independent per-axis scales.
+        Measured 2026-12-17 on the real best.onnx + real entry
+        frames: letterbox gave max score ~0.005 (the grey bars are
+        out-of-distribution for this model), stretch-resize gave
+        max logit 1.38 (sigmoid ~0.80) with correct entry boxes.
+        Normalized cxcywh boxes therefore map back by frame w/h
+        independently (scale_x != scale_y on non-square frames).
+
+        All other modes (yolov5/yolov8/direct): letterbox unchanged
+        — uniform scale, grey (114) padding, scale_x == scale_y.
         """
         try:
             import cv2
@@ -356,15 +388,24 @@ class TrainedDetector:
 
         target_h, target_w = self.config.input_size
         h, w = frame.shape[:2]
-        scale = min(target_w / w, target_h / h)
-        new_w, new_h = int(round(w * scale)), int(round(h * scale))
 
-        resized = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
-        pad_x = (target_w - new_w) / 2.0
-        pad_y = (target_h - new_h) / 2.0
-        canvas = np.full((target_h, target_w, 3), 114, dtype=np.uint8)
-        canvas[int(round(pad_y)):int(round(pad_y)) + new_h,
-               int(round(pad_x)):int(round(pad_x)) + new_w] = resized
+        if self.config.decode_mode == "rfdetr":
+            canvas = cv2.resize(
+                frame, (target_w, target_h), interpolation=cv2.INTER_LINEAR
+            )
+            scale = (target_w / w, target_h / h)
+            pad = (0.0, 0.0)
+        else:
+            s = min(target_w / w, target_h / h)
+            new_w, new_h = int(round(w * s)), int(round(h * s))
+            resized = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+            pad_x = (target_w - new_w) / 2.0
+            pad_y = (target_h - new_h) / 2.0
+            canvas = np.full((target_h, target_w, 3), 114, dtype=np.uint8)
+            canvas[int(round(pad_y)):int(round(pad_y)) + new_h,
+                   int(round(pad_x)):int(round(pad_x)) + new_w] = resized
+            scale = (s, s)
+            pad = (pad_x, pad_y)
 
         rgb = canvas[:, :, ::-1]  # BGR → RGB
         tensor = rgb.transpose(2, 0, 1).astype(np.float32) / 255.0
@@ -374,14 +415,14 @@ class TrainedDetector:
             mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)[:, None, None]
             std = np.array([0.229, 0.224, 0.225], dtype=np.float32)[:, None, None]
             tensor = (tensor - mean) / std
-        return tensor[None], scale, (pad_x, pad_y)
+        return tensor[None], scale, pad
 
     # ── decoding ────────────────────────────────────────────────────
 
     def _decode_outputs(
         self,
         outputs: List[np.ndarray],
-        scale: float,
+        scale,  # float (uniform letterbox) or (scale_x, scale_y) stretch
         pad: Tuple[float, float],
         frame_width: int,
         frame_height: int,
@@ -423,13 +464,20 @@ class TrainedDetector:
             cls_preds = cls_preds[cls_preds[:, 4] >= conf_threshold]
             if cls_preds.shape[0] == 0:
                 continue
+            scale_x, scale_y = (
+                (float(scale[0]), float(scale[1]))
+                if isinstance(scale, (tuple, list))
+                else (float(scale), float(scale))
+            )
             for idx in self._nms(cls_preds[:, :4], cls_preds[:, 4], nms_iou):
                 x1, y1, x2, y2 = cls_preds[idx, :4]
-                # undo letterbox → frame coords
-                fx1 = max(0.0, (x1 - pad[0]) / scale)
-                fy1 = max(0.0, (y1 - pad[1]) / scale)
-                fx2 = min(float(frame_width), (x2 - pad[0]) / scale)
-                fy2 = min(float(frame_height), (y2 - pad[1]) / scale)
+                # undo preprocess → frame coords: letterbox has
+                # pad + uniform scale; rfdetr stretch has pad (0,0)
+                # and independent per-axis scales.
+                fx1 = max(0.0, (x1 - pad[0]) / scale_x)
+                fy1 = max(0.0, (y1 - pad[1]) / scale_y)
+                fx2 = min(float(frame_width), (x2 - pad[0]) / scale_x)
+                fy2 = min(float(frame_height), (y2 - pad[1]) / scale_y)
                 if fx2 <= fx1 or fy2 <= fy1:
                     continue
                 conf = float(cls_preds[idx, 4])
@@ -598,8 +646,14 @@ class TrainedDetector:
         equals the flat length. Semantics are identical; Q*C' is
         small (e.g. 300 queries × 2 classes = 600 pairs).
 
-        GATED: reachable only with decode_mode="rfdetr". Never
-        selected by any registry default while best.onnx is absent.
+        Reachable only with decode_mode="rfdetr" — selected by the
+        registry "killfeed" entry since the 2026-12-17 best.onnx
+        smoke test (single class, labels (1,300,2)), inert while
+        VISION_MODEL_PATH is unset/missing. The labels width MUST
+        equal len(classes)+1 (background slot); a mismatch raises
+        instead of silently mislabelling class_id 0 (e.g. the old
+        2-class panel/entry config against the single-class model
+        would have called every entry box "killfeed_panel").
         """
         names = self._session_output_names()
         dets = labels = None
@@ -619,6 +673,27 @@ class TrainedDetector:
             raise ValueError(
                 "rfdetr decode needs dets (B,Q,4) + labels (B,Q,C); got "
                 + str([getattr(o, "shape", None) for o in outputs])
+            )
+        labels_arr = np.asarray(labels)
+        want_width = len(self.config.classes) + 1  # + background slot
+        if labels_arr.ndim != 3 or labels_arr.shape[-1] != want_width:
+            raise ValueError(
+                f"rfdetr decode: labels shape {labels_arr.shape} does not "
+                f"match {len(self.config.classes)} configured class(es) + "
+                f"background (want (B,Q,{want_width})) — wrong classes "
+                f"config for this model?"
+            )
+        dets_arr = np.asarray(dets)
+        if dets_arr.ndim != 3 or dets_arr.shape[1] != labels_arr.shape[1]:
+            # Named outputs skip the shape-pair fallback's same-Q
+            # check, so a malformed graph could reach d[qi] below
+            # and die with IndexError (labels Q > dets Q) or
+            # silently ignore extra dets queries (dets Q > labels Q).
+            raise ValueError(
+                f"rfdetr decode: dets/labels query count mismatch — "
+                f"dets shape {dets_arr.shape}, labels shape "
+                f"{labels_arr.shape} (want the same Q in (B,Q,4) and "
+                f"(B,Q,{want_width})) — malformed graph?"
             )
         h, w = self.config.input_size
         d = np.asarray(dets[0], dtype=np.float64)                    # (Q,4)

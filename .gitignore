@@ -55,3 +55,6 @@ data/
 # (backend/.coverage was tracked at 112 KB until 2026-11-01; untracked
 # with `git rm --cached` — the file itself stays on disk, ignored now).
 .coverage
+
+# Trained model weights: local only, never commit (best.onnx is 107 MB)
+backend/models/*.onnx

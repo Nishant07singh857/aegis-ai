@@ -3,17 +3,47 @@
 AEGIS AI - Feature Engineering
 Extracts and transforms raw game data into ML-ready features.
 Handles normalization, encoding, and feature selection.
+
+pandas is an OPTIONAL dependency: it is not declared in
+backend/pyproject.toml, so it is imported lazily, only by the two
+methods that actually need a DataFrame (``FeatureSet.to_dataframe``
+and ``FeatureEngineer.add_rolling_features``). Everything else in
+this module — and importing the ``app.ml.prediction`` package —
+works without pandas installed. Those two methods raise a clear
+ImportError when pandas is absent instead of failing at import time.
 """
 
+from __future__ import annotations
+
 import time
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any, Tuple, TYPE_CHECKING
 from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import numpy as np
-import pandas as pd
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 logger = structlog.get_logger("aegis.ml.features")
+
+
+def _require_pandas(feature: str) -> "pd":
+    """Import pandas for a method that needs it, or fail clearly.
+
+    pandas is optional (not in backend/pyproject.toml); callers that
+    need a DataFrame get an explicit ImportError naming the feature,
+    never a silent fallback or fabricated result.
+    """
+    try:
+        import pandas as pd
+    except ImportError as e:
+        raise ImportError(
+            f"pandas is required for {feature} but is not installed "
+            f"(it is an optional dependency, not declared in "
+            f"backend/pyproject.toml); install pandas to use this feature"
+        ) from e
+    return pd
 
 
 class FeatureType(str, Enum):
@@ -65,7 +95,8 @@ class FeatureSet:
     created_at: float = field(default_factory=time.time)
     
     def to_dataframe(self) -> pd.DataFrame:
-        """Convert to pandas DataFrame"""
+        """Convert to pandas DataFrame (requires optional pandas)"""
+        pd = _require_pandas("FeatureSet.to_dataframe()")
         return pd.DataFrame(self.features, columns=self.feature_names)
     
     def get_feature(self, name: str) -> Optional[np.ndarray]:
@@ -267,7 +298,8 @@ class FeatureEngineer:
         
         if not history:
             return features
-        
+
+        pd = _require_pandas("FeatureEngineer.add_rolling_features()")
         df = pd.DataFrame(history)
         
         for window in windows:

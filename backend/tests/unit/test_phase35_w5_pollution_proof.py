@@ -42,6 +42,7 @@ What this file does NOT prove (stated, not hidden):
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -132,6 +133,12 @@ def _backend_dir() -> str:
     return str(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("fpdf") is not None,
+    reason="real fpdf2 installed (declared dep): stub never engages, "
+    "app.main legitimately imports real fpdf — teardown proof only "
+    "applies when fpdf is absent (Phase 40 Batch 5)",
+)
 def test_fpdf_stub_teardown_in_fresh_interpreter():
     """The Phase 33 stub context leaves no trace in sys.modules."""
     code = (

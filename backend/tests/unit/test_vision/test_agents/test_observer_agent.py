@@ -9,7 +9,7 @@ import pytest
 import time
 from unittest.mock import AsyncMock, Mock, patch
 
-from app.agents.base_agent import AgentConfig
+from app.agents.base_agent import AgentConfig, AgentPriority
 
 from app.agents.observer_agents.director_ai import (
     ObserverDirector, BroadcastState, DirectorDecision,
@@ -56,7 +56,9 @@ class TestObserverDirector:
     def director(self, mock_event_bus):
         """Create observer director instance"""
         director = ObserverDirector(
-            config=AgentConfig(agent_id="observer_director", agent_type="observer_director"),
+            # CRITICAL (100) is the documented priority for the Observer
+            # Director (base_agent.AgentPriority); default is MEDIUM (60).
+            config=AgentConfig(agent_id="observer_director", agent_type="observer_director", priority=AgentPriority.CRITICAL),
             event_bus=mock_event_bus,
         )
         director.director_state.match_id = "test_match_001"
@@ -655,7 +657,9 @@ class TestPOVSelector:
             POVCandidate(feed_type=FeedType.CINEMATIC, priority_score=20, reason="Filler"),
         ]
         
-        best = selector.select_best_candidate(candidates, Mock())
+        # _score_candidate reads zone_phase/teams_alive numerically, so
+        # the director_state mock must carry real ints (as sibling tests do).
+        best = selector.select_best_candidate(candidates, Mock(zone_phase=1, teams_alive=16))
         
         assert best is not None
         assert best.fight_id == "f1"
@@ -704,8 +708,9 @@ class TestSafetyController:
     
     def test_initialization(self, safety):
         """Test safety controller initializes correctly"""
-        assert safety.config.min_scene_time > 0
-        assert safety.config.max_switches_per_minute > 0
+        # These live on safety_config, not the agent config.
+        assert safety.safety_config.min_scene_time > 0
+        assert safety.safety_config.max_switches_per_minute > 0
         assert safety.safety_state.locked_until == 0.0
     
     def test_can_switch_normal(self, safety):

@@ -279,35 +279,41 @@ class TestGrabberDegradation:
         assert grabber.get_latest_frame("ndi_src") is None
         await grabber.stop_all()
 
-    async def test_video_file_roundtrip(self):
+    async def test_video_file_roundtrip(self, tmp_path):
         """A real (synthetic) video file captured through the persistent handle."""
         pytest.importorskip("cv2")
         import cv2
 
-        path = "/tmp/aegis_test_src.mp4"
+        # Phase 40 Item B: was a hard-coded /tmp/aegis_test_src.mp4 that
+        # was never unlinked (leak + parallel-run collision). Use the
+        # test's tmp_path and delete the file in teardown regardless.
+        video_path = tmp_path / "aegis_test_src.mp4"
+        path = str(video_path)
         writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 10, (160, 120))
         for _ in range(10):
             writer.write(make_synthetic_image(160, 120))
         writer.release()
 
         grabber = FrameGrabber()
-        grabber.add_source(StreamConfig(
-            source_id="file_src",
-            source_type=FrameSource.VIDEO_FILE,
-            source_url=path,
-            target_fps=10,
-            buffer_size=5,
-        ))
-        await grabber.start_capture("file_src")
-        await asyncio.sleep(1.5)
+        try:
+            grabber.add_source(StreamConfig(
+                source_id="file_src",
+                source_type=FrameSource.VIDEO_FILE,
+                source_url=path,
+                target_fps=10,
+                buffer_size=5,
+            ))
+            await grabber.start_capture("file_src")
+            await asyncio.sleep(1.5)
 
-        stats = grabber.get_stats()["sources"]["file_src"]
-        assert grabber.get_source_state("file_src") == SourceState.LIVE
-        assert stats["frames_captured"] >= 3
-        frame = grabber.get_latest_frame("file_src")
-        assert frame is not None and frame.image.shape == (120, 160, 3)
-
-        await grabber.stop_all()
+            stats = grabber.get_stats()["sources"]["file_src"]
+            assert grabber.get_source_state("file_src") == SourceState.LIVE
+            assert stats["frames_captured"] >= 3
+            frame = grabber.get_latest_frame("file_src")
+            assert frame is not None and frame.image.shape == (120, 160, 3)
+        finally:
+            await grabber.stop_all()
+            video_path.unlink(missing_ok=True)
 
 
 class TestADBController:

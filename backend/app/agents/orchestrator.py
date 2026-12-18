@@ -22,6 +22,14 @@ consume telemetry shapes that cannot exist under the spectator-only
 directive, and this orchestrator no longer constructs the deprecated
 second director stack (see the Phase 1 / Phase 4 notes in
 ``initialize_all_agents``).
+
+Phase 40 (gate H-4): this orchestrator also no longer constructs the
+four fabricator agents — FightPredictor, SurvivalPredictor,
+WinnerPredictor, CheatingDetector. Their modules stay importable
+(each carries a "DORMANT — NEVER WIRE WITHOUT CALIBRATION" header),
+but starting this orchestrator can no longer activate them; wiring
+any of them requires a deliberate, calibrated decision, not a
+side-effect of starting the library.
 """
 
 import asyncio
@@ -60,8 +68,13 @@ from .analytics_agents import (
     PerformanceTracker, ScoutingReporter,
 )
 from .prediction_agents import (
-    FightPredictor, SurvivalPredictor, ZonePredictor, WinnerPredictor,
+    ZonePredictor,
 )
+# NOTE (H-4, Phase 40): FightPredictor, SurvivalPredictor and
+# WinnerPredictor are intentionally NOT imported here. They fabricate
+# probabilities from uncalibrated constants ("DORMANT — NEVER WIRE
+# WITHOUT CALIBRATION" in each module); this orchestrator must never
+# construct them, or starting it would silently activate fabricators.
 from .narrative_agents import (
     StorylineBuilder, RivalryTracker, ComebackDetector, DocumentaryGenerator,
 )
@@ -69,8 +82,11 @@ from .highlight_agents import (
     ClipDetector, ReplayDirector, MontageGenerator, ContentPublisher,
 )
 from .referee_agents import (
-    RuleEnforcer, CheatingDetector, DisputeResolver,
+    RuleEnforcer, DisputeResolver,
 )
+# NOTE (H-4, Phase 40): CheatingDetector is intentionally NOT imported
+# here, for the same reason as the three predictors above — it would
+# fabricate cheating verdicts from uncalibrated constants if wired.
 
 logger = structlog.get_logger("aegis.agents.orchestrator")
 
@@ -121,7 +137,10 @@ class AgentOrchestrator:
     stack — ObserverDirector (``director_ai.py``), ``POVSelector``,
     ``SafetyController``, ``PlaybookManager`` — which is superseded by
     ``app/services/live_director`` (inspection H33). The live director
-    is the one and only director.
+    is the one and only director. It likewise does NOT construct the
+    four H-4 fabricator agents (FightPredictor, SurvivalPredictor,
+    WinnerPredictor, CheatingDetector) — uncalibrated constants must
+    never become live output as a side-effect of starting this class.
 
     Startup Order (by priority):
     1. CRITICAL: (none — the deprecated director stack is not built)
@@ -418,30 +437,16 @@ class AgentOrchestrator:
         self._log.info("Phase 5: Initializing LOW priority agents...")
         
         # Prediction Agents
-        fight_predictor = FightPredictor(
-            config=self._make_config("fight_predictor", "fight_predictor", AgentPriority.LOW),
-            event_bus=self.event_bus,
-        )
-        self._register_agent("fight_predictor", "fight_predictor", fight_predictor, AgentPriority.LOW)
-        
-        survival_predictor = SurvivalPredictor(
-            config=self._make_config("survival_predictor", "survival_predictor", AgentPriority.LOW),
-            event_bus=self.event_bus,
-        )
-        self._register_agent("survival_predictor", "survival_predictor", survival_predictor, AgentPriority.LOW)
-        
+        # H-4 (Phase 40): FightPredictor / SurvivalPredictor /
+        # WinnerPredictor are NOT constructed here — they fabricate
+        # probabilities from uncalibrated constants and must never be
+        # activated by starting this orchestrator (see module docstring).
         zone_predictor = ZonePredictor(
             config=self._make_config("zone_predictor", "zone_predictor", AgentPriority.LOW),
             event_bus=self.event_bus,
         )
         self._register_agent("zone_predictor", "zone_predictor", zone_predictor, AgentPriority.LOW)
-        
-        winner_predictor = WinnerPredictor(
-            config=self._make_config("winner_predictor", "winner_predictor", AgentPriority.LOW),
-            event_bus=self.event_bus,
-        )
-        self._register_agent("winner_predictor", "winner_predictor", winner_predictor, AgentPriority.LOW)
-        
+
         # Narrative Agents
         storyline_builder = StorylineBuilder(
             config=self._make_config("storyline_builder", "storyline_builder", AgentPriority.LOW),
@@ -495,12 +500,9 @@ class AgentOrchestrator:
         )
         self._register_agent("rule_enforcer", "rule_enforcer", rule_enforcer, AgentPriority.BACKGROUND)
         
-        cheating_detector = CheatingDetector(
-            config=self._make_config("cheating_detector", "cheating_detector", AgentPriority.BACKGROUND),
-            event_bus=self.event_bus,
-        )
-        self._register_agent("cheating_detector", "cheating_detector", cheating_detector, AgentPriority.BACKGROUND)
-        
+        # H-4 (Phase 40): CheatingDetector is NOT constructed here —
+        # uncalibrated fabricator, same exclusion as the predictors.
+
         dispute_resolver = DisputeResolver(
             config=self._make_config("dispute_resolver", "dispute_resolver", AgentPriority.BACKGROUND),
             event_bus=self.event_bus,

@@ -20,8 +20,10 @@ Two mechanisms, for two different detector kinds:
    detector is used.
 
 2. ``build_killfeed_detector()`` — the kill-feed special case. The
-   Phase-15 kill-feed model is a REGION LOCALISER
-   (``killfeed_panel`` / ``killfeed_entry`` boxes); the Phase-14
+   trained RF-DETR kill-feed model is a REGION LOCALISER emitting
+   single-class ``killfeed_entry`` boxes only (smoke-tested
+   2026-12-17; no panel output — panel localisation stays with the
+   heuristic OCR region); the Phase-14
    ``KillFeedDetector`` is a NAME READER (Tesseract OCR). A pure chain
    would be wrong here: a trained box carries no killer/victim names,
    so "trained wins" would SUPPRESS the OCR events the broadcast
@@ -61,12 +63,12 @@ from typing import Any, Dict, List, Optional
 import structlog
 
 from .registry import get_registry
-from .trained_detector import KILLFEED_DEFAULT_CLASSES
+from .trained_detector import KILLFEED_RFDETR_CLASSES
 
 logger = structlog.get_logger("aegis.ml.vision_wiring")
 
 #: Class the kill-feed model emits for one kill row; the OCR crop target.
-KILLFEED_ENTRY_CLASS = KILLFEED_DEFAULT_CLASSES[1]  # "killfeed_entry"
+KILLFEED_ENTRY_CLASS = KILLFEED_RFDETR_CLASSES[0]  # "killfeed_entry" (sole RF-DETR class)
 
 _UNSET = object()  # sentinel: "caller did not pass trained="
 
@@ -146,8 +148,9 @@ def _make_hybrid_detector(base_cls, name: str, trained: Any,
 
     class HybridKillFeedDetector(base_cls):
         """
-        KillFeedDetector that consults the trained YOLOv8 kill-feed
-        model FIRST for entry localisation, then OCR-reads each entry.
+        KillFeedDetector that consults the trained kill-feed model
+        (RF-DETR best.onnx via the registry) FIRST for entry
+        localisation, then OCR-reads each entry.
 
         Behaviour:
             1. trained.detect(frame) → ``killfeed_entry`` boxes.

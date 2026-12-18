@@ -218,6 +218,12 @@ class TestLayoutParserRealCrops:
         return detector._parse_entry_strip(img, 360)
 
     def test_frag_grenade_knock_entry(self, detector):
+        # Layout parsing needs OCR names to validate the entry; with
+        # pytesseract/tesseract absent it honestly returns None.
+        # Skip with reason instead of failing on a missing binary
+        # (Phase 40 Batch 5; sibling tests already allow honest null).
+        if not detector.ocr_available():
+            pytest.skip("pytesseract/tesseract unavailable in this env")
         # d1_e0068_t3801: frag_grenade, knock=1 (labels_day1.csv).
         entry = self._entry(detector, "d1_e0068_t3801")
         assert entry is not None and entry.is_valid

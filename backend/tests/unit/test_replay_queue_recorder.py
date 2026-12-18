@@ -47,6 +47,16 @@ from app.services.replay.service import ReplayService
 BASE_TS = time.time() - 120.0
 
 
+@pytest.fixture(autouse=True)
+def _delete_rendered_media(tmp_path):
+    """Phase 40 Item B: real MP4 segments/renders must not linger in
+    pytest's retained tmp_path dirs across runs."""
+    yield
+    for media in tmp_path.rglob("*"):
+        if media.is_file() and media.suffix.lower() in {".mp4", ".gif"}:
+            media.unlink(missing_ok=True)
+
+
 def _frame(seed: int = 0, w: int = 64, h: int = 48) -> np.ndarray:
     rng = np.random.default_rng(seed)
     return rng.integers(0, 255, (h, w, 3), dtype=np.uint8)

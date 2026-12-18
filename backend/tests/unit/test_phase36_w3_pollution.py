@@ -45,8 +45,10 @@ What this file does NOT prove (stated, not hidden):
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -84,6 +86,12 @@ def _run_probe(code: str, timeout: int = 180, extra_env: dict | None = None):
 # ── 1. W2 stub teardown, success path (fresh interpreter) ──────────
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("fpdf") is not None,
+    reason="real fpdf2 installed (declared dep): stub never engages, "
+    "app.main legitimately imports real fpdf — teardown proof only "
+    "applies when fpdf is absent (Phase 40 Batch 5)",
+)
 def test_w2_module_import_leaves_no_stub():
     """Importing the W2 module must leave sys.modules exactly as
     it was: no fpdf stub, no stub-bound app.main."""
@@ -123,6 +131,12 @@ def test_w2_module_import_leaves_no_stub():
 # ── 2. W2 stub teardown, failure path (fresh interpreter) ──────────
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("fpdf") is not None,
+    reason="real fpdf2 installed (declared dep): stub never engages, "
+    "app.main legitimately imports real fpdf — teardown proof only "
+    "applies when fpdf is absent (Phase 40 Batch 5)",
+)
 def test_w2_load_main_module_non_importerror_propagates_and_tears_down():
     """A non-ImportError importing app.main must propagate (never
     a skip) and the stub must still be torn down."""
@@ -245,7 +259,11 @@ def _subset_summary(proc: subprocess.CompletedProcess) -> str:
     match exactly."""
     tail = (proc.stdout + proc.stderr).strip().splitlines()
     outcome = [ln for ln in tail if "error during collection" in ln or "passed" in ln or "failed" in ln]
-    return f"rc={proc.returncode} | " + " / ".join(outcome)
+    # Duration and warning count are not outcomes; normalising them
+    # out keeps the comparison about pass/fail/error identity only
+    # (Phase 40 Batch 5: exact-string compare flaked on 8.27s/8.40s).
+    norm = [re.sub(r",? \d+ warnings?", "", re.sub(r" in [\d.]+s.*$", "", ln)) for ln in outcome]
+    return f"rc={proc.returncode} | " + " / ".join(norm)
 
 
 def test_affected_subsets_identical_in_both_collection_orders():
@@ -263,7 +281,12 @@ def test_affected_subsets_identical_in_both_collection_orders():
     assert s1 == s2, (
         f"collection-order-dependent outcome:\nW2-first:  {s1}\nPDF-first: {s2}"
     )
-    assert first.returncode != 0 and "error during collection" in s1, (
-        f"expected both orders to fail identically at dossier "
-        f"collection (fpdf2 absent), got: {s1}"
-    )
+    if importlib.util.find_spec("fpdf") is None:
+        assert first.returncode != 0 and "error during collection" in s1, (
+            f"expected both orders to fail identically at dossier "
+            f"collection (fpdf2 absent), got: {s1}"
+        )
+    else:
+        # Real fpdf2 present (declared dep): both orders collect and
+        # run; identical outcome is the claim, whatever it is.
+        assert "error during collection" not in s1, s1

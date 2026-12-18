@@ -1,6 +1,6 @@
 # backend/tests/unit/test_ml/test_trained_detector_rfdetr.py
 """
-Phase 33 W4 — RF-DETR decode, GATED (K-H7).
+Phase 33 W4 RF-DETR decode + Track A best.onnx integration (2026-12-17).
 
 What this proves, and what it does NOT prove:
 
@@ -11,29 +11,33 @@ Proves (all with synthetic/mock tensors — NO real model file):
      ranking over Q*C' pairs: one query scoring high on BOTH
      classes yields TWO boxes (a per-query argmax would drop one).
   2. cxcywh -> xyxy in model-input pixels (384 default here), and
-     the shared path's letterbox-undo + conf threshold still apply.
+     stretch-resize preprocess + per-axis coordinate unmapping on
+     non-square frames (letterbox measured max score ~0.005 on the
+     real model; stretch measured sigmoid ~0.80 — see registry.py).
   3. normalize_imagenet=True applies ImageNet mean/std after /255;
      the default (False) path is byte-identical to before.
   4. A mocked ONNX session runs end-to-end through detect() with
      the rfdetr config — the placeholder the patch was tested
      against. The mock is labelled as such everywhere; it is NOT
      best.onnx and proves nothing about real-model accuracy.
-  5. GATING: the live path is unchanged without best.onnx — the
-     registry default for "killfeed" is still "yolov8", the
-     TrainedDetector default is still "yolov5"/normalize=False,
-     and no-model still yields no detector (heuristic fallback).
-     rfdetr activates ONLY via an explicit decode_mode override.
+  5. REGISTRY FLIP (2026-12-17 smoke test): registry "killfeed" is
+     rfdetr / ["killfeed_entry"] / normalize_imagenet / (384,384) —
+     the real best.onnx is SINGLE class, labels (1,300,2) =
+     entry + background. Without VISION_MODEL_PATH the live path
+     is unchanged (no detector -> heuristic fallback), and the
+     TrainedDetector generic default is still yolov5/normalize=False.
   6. YOLO26 fallback: a YOLO26 ultralytics export shares the
      yolov8 single-output layout (B, 4+C, N); the existing yolov8
      decode turns it into panel/entry boxes. This test uses a
      synthetic tensor in that layout, NOT a real YOLO26 file.
 
-Does NOT prove: any real-model accuracy, any behaviour of a real
-best.onnx, or that RF-DETR is wired live. best.onnx is absent from
-this repo (verified: git ls-files *.onnx is empty) and the smoke
-test against the real file is still pending — see the W4 report.
+Real-model behaviour is covered only by the env-guarded test at the
+bottom (skipped unless VISION_MODEL_PATH points at a real file;
+best.onnx is deliberately NOT in this repo). Synthetic tests prove
+decode/preprocess/config math, not detection accuracy.
 """
 
+import os
 from types import SimpleNamespace
 
 import numpy as np
@@ -45,6 +49,7 @@ from app.ml.registry import (
 )
 from app.ml.trained_detector import (
     KILLFEED_DEFAULT_CLASSES,
+    KILLFEED_RFDETR_CLASSES,
     TrainedDetector,
     TrainedDetectorConfig,
 )
@@ -159,20 +164,77 @@ class TestRfdetrDecode:
         with pytest.raises(ValueError, match="rfdetr decode needs"):
             det._decode_rfdetr([dets])
 
-    def test_letterbox_is_undone(self):
-        """Model-input coords map back through pad+scale, as yolov8 does."""
-        det = _make_rfdetr_detector()
+    def test_stretch_unmapping_non_square_frame(self):
+        """Normalized cxcywh maps back by frame w/h independently.
+
+        Frame 1280x720 stretch-resized to 384x384: scale_x=0.3,
+        scale_y=384/720. Box cx=cy=0.5, w=h=0.5 -> model xyxy
+        (96,96,288,288) -> frame (320,180,960,540). A uniform-scale
+        (letterbox) unmap would give different y — this is the
+        regression test for the 2026-12-17 preprocess fix.
+        """
+        det = _make_rfdetr_detector(classes=list(KILLFEED_RFDETR_CLASSES))
         dets = np.array([[[0.5, 0.5, 0.5, 0.5]]], dtype=np.float32)
-        labels = np.array([[[4.0, -5.0, -5.0]]], dtype=np.float32)
+        labels = np.array([[[4.0, -5.0]]], dtype=np.float32)  # entry + bg
         boxes, lbls, _ = det._decode_outputs(
-            [dets, labels], scale=0.3, pad=(0.0, 84.0),
+            [dets, labels], scale=(384 / 1280, 384 / 720), pad=(0.0, 0.0),
             frame_width=1280, frame_height=720,
             conf_threshold=0.5, nms_iou=1.0, class_filter=None,
         )
         assert len(boxes) == 1
+        assert lbls == ["killfeed_entry"]
         b = boxes[0]
         assert (b.x, b.y, b.x + b.width, b.y + b.height) == pytest.approx(
-            (320.0, 40.0, 960.0, 680.0))
+            (320.0, 180.0, 960.0, 540.0))
+
+    def test_single_class_labels_width_two(self):
+        """Real best.onnx contract: labels (1,4,2) = entry + background."""
+        det = _make_rfdetr_detector(classes=list(KILLFEED_RFDETR_CLASSES))
+        dets = np.array([[
+            [0.10, 0.40, 0.16, 0.03],
+            [0.10, 0.45, 0.16, 0.03],
+            [0.50, 0.50, 0.20, 0.20],
+            [0.90, 0.90, 0.05, 0.05],
+        ]], dtype=np.float32)
+        labels = np.array([[
+            [1.38, -2.0],    # sigmoid 0.799 — the measured smoke logit
+            [0.5, 0.0],      # 0.622
+            [-5.0, 5.0],     # entry low, bg high (dropped)
+            [-1.0, 2.0],     # 0.269, below threshold
+        ]], dtype=np.float32)
+        boxes, lbls, confs = det._decode_outputs(
+            [dets, labels], scale=(384 / 1280, 384 / 720), pad=(0.0, 0.0),
+            frame_width=1280, frame_height=720,
+            conf_threshold=0.5, nms_iou=1.0, class_filter=None,
+        )
+        assert lbls == ["killfeed_entry", "killfeed_entry"]
+        assert confs[0] == pytest.approx(0.799, abs=1e-3)
+        # cx=0.10,w=0.16 -> x 0.02*1280=25.6; cy=0.40,h=0.03 -> y 0.385*720
+        assert boxes[0].x == pytest.approx(25.6)
+        assert boxes[0].y == pytest.approx(277.2)
+        assert boxes[0].width == pytest.approx(204.8)
+        assert boxes[0].height == pytest.approx(21.6)
+
+    def test_labels_width_mismatch_raises_not_mislabels(self):
+        """2-class config vs single-class labels must raise, not call
+        every entry box killfeed_panel (the pre-flip bug)."""
+        det = _make_rfdetr_detector()  # panel+entry config
+        dets = np.zeros((1, 2, 4), dtype=np.float32)
+        labels = np.zeros((1, 2, 2), dtype=np.float32)  # entry+bg only
+        det._output_names = ["dets", "labels"]
+        with pytest.raises(ValueError, match="does not match"):
+            det._decode_rfdetr([dets, labels])
+
+    def test_dets_labels_q_mismatch_raises_value_error(self):
+        """Named dets/labels with different Q is a malformed graph:
+        clear ValueError, not IndexError from indexing dets with
+        label-query indices (labels Q > dets Q case)."""
+        det = _make_rfdetr_detector()
+        dets = np.zeros((1, 2, 4), dtype=np.float32)
+        labels = np.zeros((1, 4, 3), dtype=np.float32)  # panel+entry+bg
+        det._output_names = ["dets", "labels"]
+        with pytest.raises(ValueError, match="query count mismatch"):
+            det._decode_rfdetr([dets, labels])
 
     def test_conf_threshold_filters(self):
         det = _make_rfdetr_detector()
@@ -195,7 +257,7 @@ class TestRfdetrPreprocess:
         frame[:, :] = (0, 0, 255)  # solid red in BGR -> RGB (1, 0, 0)
         tensor, scale, pad = det._preprocess(frame)
         assert tensor.shape == (1, 3, 384, 384)
-        assert scale == pytest.approx(1.0)
+        assert scale == pytest.approx((1.0, 1.0))
         assert pad == pytest.approx((0.0, 0.0))
         assert tensor[0, 0, 0, 0] == pytest.approx((1 - 0.485) / 0.229)
         assert tensor[0, 1, 0, 0] == pytest.approx((0 - 0.456) / 0.224)
@@ -209,6 +271,36 @@ class TestRfdetrPreprocess:
         assert tensor[0, 0, 0, 0] == pytest.approx(1.0)
         assert tensor[0, 1, 0, 0] == pytest.approx(0.0)
         assert tensor[0, 2, 0, 0] == pytest.approx(0.0)
+
+    def test_rfdetr_stretch_no_letterbox_bars_non_square(self):
+        """720x1280 frame -> 384x384 stretch: no grey bars, per-axis scale."""
+        det = _make_rfdetr_detector(classes=list(KILLFEED_RFDETR_CLASSES))
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[:, :] = (0, 0, 255)  # solid red BGR
+        tensor, scale, pad = det._preprocess(frame)
+        assert tensor.shape == (1, 3, 384, 384)
+        assert scale == pytest.approx((384 / 1280, 384 / 720))
+        assert pad == (0.0, 0.0)
+        # Corners are image content (red), NOT letterbox grey (114):
+        # top-left under letterbox would be grey padding.
+        assert tensor[0, 0, 0, 0] == pytest.approx((1 - 0.485) / 0.229)
+        assert tensor[0, 0, -1, -1] == pytest.approx((1 - 0.485) / 0.229)
+
+    def test_yolov8_letterbox_unchanged(self):
+        """YOLO path keeps letterbox: uniform scale + grey pad bars."""
+        cfg = TrainedDetectorConfig(
+            classes=list(KILLFEED_DEFAULT_CLASSES), decode_mode="yolov8",
+            input_size=(640, 640),
+        )
+        det = TrainedDetector(name="test_yolo_letterbox", config=cfg)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[:, :] = (0, 0, 255)
+        tensor, scale, pad = det._preprocess(frame)
+        assert tensor.shape == (1, 3, 640, 640)
+        assert scale == pytest.approx((0.5, 0.5))
+        assert pad == pytest.approx((0.0, 140.0))
+        assert tensor[0, 0, 0, 0] == pytest.approx(114 / 255)  # grey bar
+        assert tensor[0, 0, 320, 320] == pytest.approx(1.0)    # red centre
 
 
 @pytest.mark.unit
@@ -240,8 +332,8 @@ class TestRfdetrMockSessionEndToEnd:
         assert seen["tensor"].shape == (1, 3, 384, 384)
         assert float(seen["tensor"][0, 0].mean()) == pytest.approx(
             (0 - 0.485) / 0.229)
-        # Letterbox undo: 640 -> 384 scale is 0.6; q0 model box
-        # (0, 48, 192, 144) lands at frame (0, 80, 320, 240).
+        # Stretch undo (square frame: uniform 640 -> 384, scale 0.6);
+        # q0 model box (0, 48, 192, 144) lands at frame (0, 80, 320, 240).
         panel_boxes = [b for b, lb in zip(result.boxes, result.labels)
                        if lb == "killfeed_panel"]
         assert any((b.x, b.y, b.x + b.width, b.y + b.height)
@@ -251,47 +343,54 @@ class TestRfdetrMockSessionEndToEnd:
 
 @pytest.mark.unit
 @pytest.mark.ml
-class TestRfdetrGating:
-    """Without best.onnx / without an explicit override, nothing changes."""
+class TestRfdetrRegistryFlip:
+    """Registry killfeed = rfdetr since 2026-12-17 smoke test; no
+    model file still means no detector (heuristic fallback)."""
 
     def test_defaults_are_not_rfdetr(self):
         cfg = TrainedDetectorConfig()
         assert cfg.decode_mode == "yolov5"
         assert cfg.normalize_imagenet is False
 
-    def test_registry_killfeed_default_still_yolov8(self):
+    def test_registry_killfeed_is_rfdetr_single_class(self):
         cfg = DETECTOR_MODEL_CONFIG["killfeed"]
-        assert cfg["decode_mode"] == "yolov8"
-        assert cfg["classes"] == ["killfeed_panel", "killfeed_entry"]
-        assert "normalize_imagenet" not in cfg
-        assert "input_size" not in cfg
+        assert cfg["decode_mode"] == "rfdetr"
+        assert cfg["classes"] == ["killfeed_entry"]
+        assert cfg["normalize_imagenet"] is True
+        assert cfg["input_size"] == (384, 384)
 
-    def test_registry_get_detector_still_yolov8(self, monkeypatch, tmp_path):
-        fake_onnx = tmp_path / "killfeed.onnx"
+    def test_registry_get_detector_applies_rfdetr_config(self, monkeypatch, tmp_path):
+        fake_onnx = tmp_path / "best.onnx"
         fake_onnx.write_bytes(b"not-a-real-model")
         monkeypatch.setenv("VISION_MODEL_PATH", str(fake_onnx))
         reg = VisionModelRegistry()
         monkeypatch.setattr(reg, "_session", object())  # skip real load
         det = reg.get_detector("killfeed")
         assert det is not None
-        assert det.config.decode_mode == "yolov8"
-        assert det.config.normalize_imagenet is False
-        assert det.config.input_size == (640, 640)
+        assert det.config.decode_mode == "rfdetr"
+        assert det.config.classes == ["killfeed_entry"]
+        assert det.config.class_filter == ["killfeed_entry"]
+        assert det.config.normalize_imagenet is True
+        assert det.config.input_size == (384, 384)
 
-    def test_registry_explicit_override_reaches_rfdetr(self, monkeypatch, tmp_path):
-        """The opt-in plumbing works — but only when explicitly asked."""
+    def test_registry_yolov8_override_still_reachable(self, monkeypatch, tmp_path):
+        """YOLO26/YOLOv8 fallback: explicit override restores the
+        2-class yolov8 decode (panel+entry) unchanged."""
         fake_onnx = tmp_path / "killfeed.onnx"
         fake_onnx.write_bytes(b"not-a-real-model")
         monkeypatch.setenv("VISION_MODEL_PATH", str(fake_onnx))
         reg = VisionModelRegistry()
         monkeypatch.setattr(reg, "_session", object())
         det = reg.get_detector(
-            "killfeed", decode_mode="rfdetr",
-            normalize_imagenet=True, input_size=(384, 384),
+            "killfeed", decode_mode="yolov8",
+            classes=list(KILLFEED_DEFAULT_CLASSES),
+            class_filter=list(KILLFEED_DEFAULT_CLASSES),
+            normalize_imagenet=False, input_size=(640, 640),
         )
-        assert det.config.decode_mode == "rfdetr"
-        assert det.config.normalize_imagenet is True
-        assert det.config.input_size == (384, 384)
+        assert det.config.decode_mode == "yolov8"
+        assert det.config.classes == ["killfeed_panel", "killfeed_entry"]
+        assert det.config.normalize_imagenet is False
+        assert det.config.input_size == (640, 640)
 
     def test_no_model_still_no_detector(self, monkeypatch):
         monkeypatch.delenv("VISION_MODEL_PATH", raising=False)
@@ -339,3 +438,28 @@ class TestYolo26FallbackStillDecodable:
             (100.0, 50.0, 300.0, 90.0))
         assert entry_conf == pytest.approx(0.92)
         assert by_label["killfeed_panel"][1] == pytest.approx(0.88)
+
+
+@pytest.mark.unit
+@pytest.mark.ml
+class TestRealBestOnnxGuarded:
+    """Real-model check, ONLY when VISION_MODEL_PATH points at a real
+    file (best.onnx is never committed to this repo). Skipped by
+    default in CI / full-suite runs."""
+
+    async def test_real_model_via_registry(self):
+        path = os.environ.get("VISION_MODEL_PATH", "")
+        if not path or not os.path.isfile(path):
+            pytest.skip("VISION_MODEL_PATH unset/missing — no real model")
+        pytest.importorskip("onnxruntime")
+        pytest.importorskip("cv2")
+        reg = VisionModelRegistry()
+        det = reg.get_detector("killfeed")
+        assert det is not None
+        assert det.config.decode_mode == "rfdetr"
+        assert det.config.classes == ["killfeed_entry"]
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)  # blank frame
+        result = await det.detect(frame)
+        # Blank frame: no high-confidence false boxes allowed.
+        assert all(c < 0.5 for c in result.confidences)
+        assert set(result.labels) <= {"killfeed_entry"}

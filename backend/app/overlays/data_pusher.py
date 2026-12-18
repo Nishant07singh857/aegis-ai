@@ -6,6 +6,7 @@ Manages data channels, throttling, and priority-based updates.
 """
 
 import asyncio
+import itertools
 import time
 from typing import Dict, Optional, Any, Set
 from dataclasses import dataclass, field
@@ -87,8 +88,13 @@ class DataPusher:
         # Channel configurations
         self.channels: Dict[DataChannel, DataChannelConfig] = {}
         
-        # Push queue
+        # Push queue. Items are (priority, seq, message): the monotonic
+        # seq breaks priority ties FIFO-style, because PushMessage is
+        # not orderable and equal-priority tuples would otherwise raise
+        # TypeError on heap compare (Phase 40 C6, exposed by the e2e
+        # demo pushing CLUTCH_INFO repeatedly).
         self.push_queue: asyncio.PriorityQueue = asyncio.PriorityQueue()
+        self._push_seq = itertools.count()
         
         # Recent data cache
         self.data_cache: Dict[DataChannel, Dict[str, Any]] = {}
@@ -201,7 +207,7 @@ class DataPusher:
             priority=config.priority,
         )
         
-        await self.push_queue.put((priority, message))
+        await self.push_queue.put((priority, next(self._push_seq), message))
         
         return True
     
@@ -226,7 +232,7 @@ class DataPusher:
         while True:
             try:
                 # Get next message with timeout
-                priority, message = await asyncio.wait_for(
+                priority, _seq, message = await asyncio.wait_for(
                     self.push_queue.get(), timeout=0.1
                 )
                 

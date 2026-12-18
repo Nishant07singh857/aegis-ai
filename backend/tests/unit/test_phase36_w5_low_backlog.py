@@ -11,6 +11,7 @@ No commit/push scope: tests only (plus the source/doc edits they pin).
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 from pathlib import Path
@@ -467,10 +468,16 @@ class TestL8RfdetrExactMatch:
         with pytest.raises(ValueError, match="rfdetr decode needs"):
             det._decode_rfdetr([dets, labels])
 
-    def test_registry_still_yolov8_and_default_640(self):
+    def test_registry_rfdetr_after_smoke_test_and_default_640(self):
+        # Phase 36 pinned "still yolov8" pre-smoke-test; Track A
+        # (2026-12-17) flipped killfeed to rfdetr after the real
+        # best.onnx smoke test. Generic default input stays 640.
         from app.ml.registry import DETECTOR_MODEL_CONFIG
 
-        assert DETECTOR_MODEL_CONFIG["killfeed"]["decode_mode"] == "yolov8"
+        cfg = DETECTOR_MODEL_CONFIG["killfeed"]
+        assert cfg["decode_mode"] == "rfdetr"
+        assert cfg["classes"] == ["killfeed_entry"]
+        assert cfg["input_size"] == (384, 384)
         from app.ml.trained_detector import DEFAULT_INPUT_SIZE
 
         assert DEFAULT_INPUT_SIZE == (640, 640)
@@ -548,6 +555,61 @@ class TestL10DocsReissue:
             ).stdout.split()
         )
         assert f"{docs_count} top-level tracked" in inventory
+        # Headline LOC / endpoints / tests (Phase 40, QA D-4). Any
+        # backend/app edit, new route, or new test function breaks
+        # these pins until PROJECT_INVENTORY.md and the constants
+        # here are updated in the same commit — that is the point.
+        tracked_py = [
+            REPO_ROOT / rel
+            for rel in subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "ls-files", "backend/app"],
+                capture_output=True, text=True, check=True,
+            ).stdout.split()
+            if rel.endswith(".py")
+        ]
+        # LOC — true remeasurement: newline count (wc -l semantics)
+        # over the WORKING-TREE contents of tracked files. NOT
+        # `git archive HEAD`: HEAD-based counting passes pre-commit
+        # and breaks when the commit lands (the Phase 37 trap).
+        loc = sum(p.read_bytes().count(b"\n") for p in tracked_py)
+        assert loc == 129673
+        assert "129,673" in inventory
+        # Endpoints — AST count, not grep: grep also matches the
+        # `@app.get("/items")` example inside the get_db() docstring
+        # in backend/app/db/base.py, a false positive. Caveat: a
+        # future router bound to a differently-named variable than
+        # `router`/`app` would be undercounted here.
+        http_methods = {
+            "get", "post", "put", "patch", "delete", "head",
+            "options", "websocket",
+        }
+        endpoints = 0
+        for path in tracked_py:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ):
+                    continue
+                for deco in node.decorator_list:
+                    if (
+                        isinstance(deco, ast.Call)
+                        and isinstance(deco.func, ast.Attribute)
+                        and isinstance(deco.func.value, ast.Name)
+                        and deco.func.value.id in {"router", "app"}
+                        and deco.func.attr in http_methods
+                    ):
+                        endpoints += 1
+        assert endpoints == 212
+        assert "**212**" in inventory
+        # Tests — literal pin only. Do NOT run --collect-only inside
+        # this unit test: recursive, env-dependent (dossier/fpdf
+        # ignore, fakeredis module skip, pytest-cov addopts) and
+        # slow. Honest limit: this pins the doc to the constant, not
+        # to reality; a true check belongs in a CI/collect step.
+        # Remeasure with, from backend/: pytest --collect-only -q
+        # -o addopts='' --ignore=tests/unit/test_dossier_pdf.py
+        assert "2689 collected" in inventory
         # Feed event types.
         assert len(FeedEventType) == 17
         assert "| Feed event types (NormalizedEvent) | 17 |" in inventory

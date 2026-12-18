@@ -129,7 +129,7 @@ Training + evaluation + export ke baad `/kaggle/working/best.onnx` ban jayegi. N
 
 **Kaunsa best.onnx rakhu?** Dono notebooks chalane ke baad results compare karo (precision/recall/mAP) — jo behtar ho, wahi final. Ek practical farak yaad rakho:
 - **YOLO wala ONNX** seedha AEGIS ke `VISION_MODEL_PATH` me lagta hai — koi extra kaam nahi.
-- **RF-DETR wala ONNX** raw object queries deta hai (har query ke liye box + class scores) — iska post-processing wrapper backend me **ban chuka hai** (`backend/app/ml/trained_detector.py`, `_decode_rfdetr`, Phase 33), par **gated** hai: registry abhi bhi `yolov8` par hai; RF-DETR flip sirf tab jab asli `best.onnx` ka smoke test pass ho (input `(1,3,384,384)`, outputs `dets (1,Q,4)` / `labels (1,Q,3)`) — details `docs/PHASE33_FINAL_LEDGER.md` §4 me.
+- **RF-DETR wala ONNX** raw object queries deta hai (har query ke liye box + class scores) — iska post-processing wrapper backend me **ban chuka hai** (`backend/app/ml/trained_detector.py`, `_decode_rfdetr`, Phase 33). **2026-12-17 smoke test pass + registry flip ho gaya:** asli `best.onnx` (107,641,697 B, fp32, opset 17) input `(1,3,384,384)`, outputs `dets (1,300,4)` / `labels (1,300,2)` — dataset **single class** hai (`killfeed_entry` + background; purana `labels (1,Q,3)` panel+entry+bg contract galat tha). Preprocess = direct stretch-resize 384x384 + ImageNet norm (letterbox par max score ~0.005 measured; stretch par max logit 1.38, sigmoid ~0.80, sahi entry boxes). Registry `killfeed` ab `rfdetr` hai; `VISION_MODEL_PATH` set na ho to heuristic OCR fallback pehle jaisa.
 
 ## Step 6 — AEGIS server me lagao 🔧
 

@@ -360,7 +360,9 @@ class TestTeamTracker:
     
     def test_detect_activity_fighting(self, team_agent):
         """Test activity detection - fighting"""
-        team_agent.team.is_fighting = True
+        # Real fighting signal is any player under attack
+        # (TeamStateTracker has no is_fighting field).
+        team_agent.team.players[0].under_attack = True
         
         team_agent._detect_team_activity()
         

@@ -80,8 +80,10 @@ class TestPlayerTracker:
         tracker._update_tracks(detections, 1920, 1080)
         
         assert len(tracker.tracked_players) == 1
-        assert tracker.tracked_players[1].position_x == 105
-        assert tracker.tracked_players[1].position_y == 205
+        # Tracker stores the detection box CENTER (x + w/2, y + h/2),
+        # not the top-left corner: (105 + 25, 205 + 50) = (130, 255).
+        assert tracker.tracked_players[1].position_x == 130
+        assert tracker.tracked_players[1].position_y == 255
         assert tracker.tracked_players[1].is_moving
     
     def test_update_tracks_lost(self, tracker):

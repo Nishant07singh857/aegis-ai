@@ -31,7 +31,9 @@ class TestMinimapReader:
         assert len(regions) == 1
         region = regions[0]
         assert region.x > 0.7
-        assert region.y > 0.7
+        # Calibrated minimap HUD position is y=0.70 exactly, so the
+        # boundary is inclusive (>=), not strict (>).
+        assert region.y >= 0.7
     
     @pytest.mark.asyncio
     async def test_detect_empty_frame(self, reader):
@@ -74,13 +76,17 @@ class TestMinimapReader:
         # May or may not detect depending on Hough parameters
         assert result is None or len(result) == 2
     
-    def test_minimap_to_world(self, reader):
-        """Test coordinate conversion"""
-        # Without calibration, should return same values
-        result = reader.minimap_to_world(100, 200)
-        
-        assert result[0] == 100
-        assert result[1] == 200
+    def test_no_uncalibrated_minimap_to_world(self, reader):
+        """MinimapReader must not offer minimap->world conversion.
+
+        The old method divided by the normalized region size
+        ((x/0.26)*8000 -> 100 becomes 3,076,923), which is
+        dimensionally wrong, and had zero production callers. It was
+        deleted in Phase 40 Batch 2; calibrated conversion lives in
+        CoordinateMapper (post_processors/coordinate_mapper.py).
+        This guard keeps the wrong math from being resurrected.
+        """
+        assert not hasattr(reader, "minimap_to_world")
     
     def test_detect_markers(self, reader):
         """Test player marker detection"""

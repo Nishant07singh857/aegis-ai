@@ -9,11 +9,24 @@ failing when a detection is missed, and test_content_publishing_pipeline
 contains ZERO assertions (it only prints; ContentPublisher never
 publishes anywhere — inspection §5). A green run means the demo script
 ran — nothing more. See tests/e2e/README.md.
+
+Phase 40 (C4) cheap-fix: constructors updated to the real
+(config, event_bus) signature so the demo runs green. Green here
+is demo-level only -- it is NOT real e2e coverage of any
+production highlight pipeline.
 """
 
 import pytest
 
+import sys
+
 from app.core.event_bus import EventBus
+
+# NOTE: ``import app.core.event_bus as event_bus_module`` does NOT
+# give the module -- app/core/__init__.py binds ``event_bus`` to the
+# global EventBus() instance, shadowing the submodule attribute.
+event_bus_module = sys.modules["app.core.event_bus"]
+from app.agents.base_agent import AgentConfig
 from app.agents.highlight_agents.clip_detector import (
     ClipDetector, HighlightCategory, ClipQuality
 )
@@ -26,6 +39,20 @@ from app.agents.highlight_agents.montage_generator import (
 from app.agents.highlight_agents.content_publisher import (
     ContentPublisher
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_redis_retry_sleep(monkeypatch):
+    """Sleep guard: EventBus.connect() retries Redis with 1+2+4+8 s
+    backoff before the in-memory fallback. Shrink the module-level
+    delay (its documented test seam) so this demo does not add ~15 s
+    of real sleep per connect when Redis is absent."""
+    monkeypatch.setattr(event_bus_module, "CONNECT_RETRY_DELAY_S", 0.0)
+
+
+def _agent(cls, agent_id, event_bus):
+    """Construct a dormant highlight agent with its real signature."""
+    return cls(AgentConfig(agent_id=agent_id, agent_type=agent_id), event_bus)
 
 
 @pytest.mark.e2e
@@ -61,7 +88,7 @@ class TestHighlightGeneration:
         event_bus = EventBus()
         await event_bus.connect()
         
-        clip_detector = ClipDetector()
+        clip_detector = _agent(ClipDetector, "clip_detector", event_bus)
         
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         # Test each highlight category
@@ -198,7 +225,7 @@ class TestHighlightGeneration:
         event_bus = EventBus()
         await event_bus.connect()
         
-        clip_detector = ClipDetector()
+        clip_detector = _agent(ClipDetector, "clip_detector", event_bus)
         
         # Detect a clutch clip
         clutch_clip = clip_detector.detect_clip(
@@ -219,7 +246,7 @@ class TestHighlightGeneration:
         print(f"✓ Source clip: {clutch_clip.title}")
         
         # Create replay sequence
-        replay_director = ReplayDirector()
+        replay_director = _agent(ReplayDirector, "replay_director", event_bus)
         
         available_angles = [
             ReplayAngle.PLAYER_POV,
@@ -331,7 +358,7 @@ class TestHighlightGeneration:
         ]
         
         # Generate montage
-        montage_gen = MontageGenerator()
+        montage_gen = _agent(MontageGenerator, "montage_generator", EventBus())
         
         montage = montage_gen.generate_montage(
             clips=clips,
@@ -410,7 +437,7 @@ class TestHighlightGeneration:
         ]
         
         # Initialize publisher
-        publisher = ContentPublisher()
+        publisher = _agent(ContentPublisher, "content_publisher", EventBus())
         
         # Publish each clip to suitable platforms
         for clip in clips:

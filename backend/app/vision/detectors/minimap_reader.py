@@ -360,21 +360,12 @@ class MinimapReader(BaseDetector):
         
         return None
     
-    def minimap_to_world(
-        self,
-        minimap_x: float,
-        minimap_y: float,
-        map_size: float = 8000.0,
-    ) -> Tuple[float, float]:
-        """Convert minimap coordinates to world coordinates"""
-        
-        # This requires knowing the player's position on the map
-        # and the minimap scale
-        world_x = (minimap_x / self.minimap_region.width) * map_size
-        world_y = (minimap_y / self.minimap_region.height) * map_size
-        
-        return (world_x, world_y)
-    
+    # NOTE: no minimap_to_world() here — the old implementation divided
+    # by the normalized region size ((x/0.26)*8000), which is
+    # dimensionally wrong, and had zero production callers. Calibrated
+    # minimap->world conversion lives in
+    # app.vision.post_processors.coordinate_mapper.CoordinateMapper.
+
     def get_detection_regions(self, frame_width: int, frame_height: int) -> List[DetectionBox]:
         """Get minimap region"""
         return [self.minimap_region]

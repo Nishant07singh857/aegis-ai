@@ -2,7 +2,14 @@
 """
 AEGIS AI - Agent Registry
 Central registry for agent discovery, tracking, and management.
-Maintains references to all active agents in the system.
+Maintains references to the agents registered with it.
+
+DORMANT IN PRODUCTION: the only production-code user is the dormant
+``AgentOrchestrator`` (never started by ``app/main.py`` — see
+``orchestrator.py`` module docstring). "Registered here" therefore
+does not mean "active in the running system"; the 6 production-
+executed agent classes are instantiated directly elsewhere and do
+not pass through this registry.
 """
 
 import time
@@ -42,8 +49,9 @@ class AgentRecord:
 
 class AgentRegistry:
     """
-    Central registry for all AI agents in the system.
-    
+    Registry for agents handed to it by the (dormant) orchestrator —
+    not a roster of agents active in production (see module docstring).
+
     Responsibilities:
     - Register and track all agent instances
     - Discover agents by type, priority, or status

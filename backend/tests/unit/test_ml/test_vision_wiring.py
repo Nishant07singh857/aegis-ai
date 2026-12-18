@@ -32,6 +32,7 @@ from app.ml.registry import (
 )
 from app.ml.trained_detector import (
     KILLFEED_DEFAULT_CLASSES,
+    KILLFEED_RFDETR_CLASSES,
     TrainedDetector,
     TrainedDetectorConfig,
 )
@@ -156,9 +157,12 @@ class TestYolov8Decode:
             det._decode_yolov8(np.zeros((1, 7, 100), dtype=np.float32))
 
     def test_entry_class_constant_matches_dataset_order(self):
-        # KILLFEED_ENTRY_CLASS must be the 2nd class — the dataset's
-        # class_names order defines class id 1.
+        # RF-DETR best.onnx is single-class: entry is class id 0.
+        # (In the legacy 2-class YOLO contract it was id 1 — both
+        # names must stay "killfeed_entry" for the hybrid filter.)
         assert KILLFEED_ENTRY_CLASS == "killfeed_entry"
+        assert KILLFEED_RFDETR_CLASSES == ["killfeed_entry"]
+        assert KILLFEED_RFDETR_CLASSES[0] == KILLFEED_ENTRY_CLASS
         assert KILLFEED_DEFAULT_CLASSES[1] == KILLFEED_ENTRY_CLASS
 
 
@@ -168,10 +172,14 @@ class TestRegistryKillfeed:
     """The registry knows the killfeed model and its decode config."""
 
     def test_killfeed_registered(self):
-        assert MODEL_DETECTOR_MAP["killfeed"] == ["killfeed_panel", "killfeed_entry"]
+        # Flipped 2026-12-17 after real best.onnx smoke test:
+        # single-class RF-DETR (labels (1,300,2) = entry + bg).
+        assert MODEL_DETECTOR_MAP["killfeed"] == ["killfeed_entry"]
         cfg = DETECTOR_MODEL_CONFIG["killfeed"]
-        assert cfg["decode_mode"] == "yolov8"
-        assert cfg["classes"] == ["killfeed_panel", "killfeed_entry"]
+        assert cfg["decode_mode"] == "rfdetr"
+        assert cfg["classes"] == ["killfeed_entry"]
+        assert cfg["normalize_imagenet"] is True
+        assert cfg["input_size"] == (384, 384)
 
     def test_no_model_when_env_unset(self, monkeypatch):
         monkeypatch.delenv("VISION_MODEL_PATH", raising=False)
@@ -186,11 +194,12 @@ class TestRegistryKillfeed:
         assert reg.has_model() is False
         assert reg.get_detector("killfeed") is None
 
-    def test_get_detector_applies_yolov8_config(self, monkeypatch, tmp_path):
-        # The registry must hand the killfeed detector a yolov8 decode
-        # config. A fake file is enough for has_model(); the session is
-        # stubbed so no real model bytes are ever loaded.
-        fake_onnx = tmp_path / "killfeed.onnx"
+    def test_get_detector_applies_rfdetr_config(self, monkeypatch, tmp_path):
+        # The registry must hand the killfeed detector the rfdetr
+        # single-class decode config. A fake file is enough for
+        # has_model(); the session is stubbed so no real model
+        # bytes are ever loaded.
+        fake_onnx = tmp_path / "best.onnx"
         fake_onnx.write_bytes(b"not-a-real-model")
         monkeypatch.setenv("VISION_MODEL_PATH", str(fake_onnx))
         reg = VisionModelRegistry()
@@ -198,9 +207,11 @@ class TestRegistryKillfeed:
         monkeypatch.setattr(reg, "_session", object())  # skip real load
         det = reg.get_detector("killfeed")
         assert det is not None
-        assert det.config.decode_mode == "yolov8"
-        assert det.config.classes == ["killfeed_panel", "killfeed_entry"]
-        assert det.config.class_filter == ["killfeed_panel", "killfeed_entry"]
+        assert det.config.decode_mode == "rfdetr"
+        assert det.config.classes == ["killfeed_entry"]
+        assert det.config.class_filter == ["killfeed_entry"]
+        assert det.config.normalize_imagenet is True
+        assert det.config.input_size == (384, 384)
         assert det.name == "trained_killfeed"
 
 

@@ -351,9 +351,19 @@ DEPRECATED_DIRECTOR_CALLS = {
     "PlaybookManager",
 }
 
+# Gate H-4 (Phase 40): fabricators that must never be activated as a
+# side-effect of starting the dormant orchestrator. Their modules stay
+# importable; construction here is what is banned.
+FABRICATOR_CALLS = {
+    "FightPredictor",
+    "SurvivalPredictor",
+    "WinnerPredictor",
+    "CheatingDetector",
+}
+
 
 class TestOrchestratorHonesty:
-    def test_no_deprecated_director_constructions(self):
+    def test_no_deprecated_director_or_fabricator_constructions(self):
         tree = ast.parse(
             (BACKEND_ROOT / "app/agents/orchestrator.py").read_text()
         )
@@ -368,6 +378,10 @@ class TestOrchestratorHonesty:
         assert called.isdisjoint(DEPRECATED_DIRECTOR_CALLS), (
             f"deprecated director stack still constructed: "
             f"{called & DEPRECATED_DIRECTOR_CALLS}"
+        )
+        assert called.isdisjoint(FABRICATOR_CALLS), (
+            f"H-4 fabricator agents still constructed by orchestrator: "
+            f"{called & FABRICATOR_CALLS}"
         )
 
     def test_orchestrator_does_not_claim_production(self):

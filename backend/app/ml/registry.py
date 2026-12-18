@@ -26,7 +26,7 @@ import structlog
 
 from .trained_detector import (
     DEFAULT_CLASSES,
-    KILLFEED_DEFAULT_CLASSES,
+    KILLFEED_RFDETR_CLASSES,
     TrainedDetector,
     TrainedDetectorConfig,
 )
@@ -48,17 +48,23 @@ MODEL_DETECTOR_MAP: Dict[str, Optional[List[str]]] = {
         "blood_effect",
         "damage_indicator",
     ],
-    # Phase-15 kill-feed model (YOLOv8, single-output export): the
-    # Phase-14 OCR KillFeedDetector consults it FIRST for entry
-    # localisation (see app/ml/vision_wiring.py).
-    # Phase 33 W4 GATE — deliberately NOT flipped to "rfdetr": the
-    # RF-DETR decode exists in trained_detector.py but is opt-in
-    # only (explicit decode_mode="rfdetr" override). The YOLO26
-    # export plugs into this yolov8 decode unchanged and is the
-    # decodable fallback TODAY. Flip this entry only after a real
-    # best.onnx passes the smoke test in the W4 report — never on
-    # the strength of this patch alone.
-    "killfeed": list(KILLFEED_DEFAULT_CLASSES),
+    # Trained kill-feed model: the Phase-14 OCR KillFeedDetector
+    # consults it FIRST for entry localisation (see
+    # app/ml/vision_wiring.py, which filters killfeed_entry boxes).
+    # Phase 33 W4 gate LIFTED 2026-12-17: the real best.onnx was
+    # smoke-tested (107,641,697 B, fp32, opset 17, input
+    # [1,3,384,384], outputs dets (1,300,4) + labels (1,300,2)).
+    # The dataset is SINGLE class — labels x2 = killfeed_entry +
+    # background; the earlier "(1,Q,3)" panel+entry+bg contract was
+    # wrong, and class_id 0 is the entry row, not the panel.
+    # Stretch-resize preprocess + ImageNet norm measured max logit
+    # 1.38 (sigmoid ~0.80) with correct entry boxes on real frames;
+    # letterbox measured max score ~0.005. Hence rfdetr below.
+    # Still inert while VISION_MODEL_PATH is unset/missing —
+    # heuristic OCR fallback unchanged. The yolov8 decode path
+    # (2-class panel/entry, KILLFEED_DEFAULT_CLASSES) remains for
+    # a YOLO26/YOLOv8 export via explicit override.
+    "killfeed": list(KILLFEED_RFDETR_CLASSES),
 }
 
 # Per-detector decode configuration: the .onnx behind each name must be
@@ -66,7 +72,12 @@ MODEL_DETECTOR_MAP: Dict[str, Optional[List[str]]] = {
 DETECTOR_MODEL_CONFIG: Dict[str, Dict[str, Any]] = {
     "fight_detector": {"decode_mode": "yolov5", "classes": list(DEFAULT_CLASSES)},
     "knock_detector": {"decode_mode": "yolov5", "classes": list(DEFAULT_CLASSES)},
-    "killfeed": {"decode_mode": "yolov8", "classes": list(KILLFEED_DEFAULT_CLASSES)},
+    "killfeed": {
+        "decode_mode": "rfdetr",
+        "classes": list(KILLFEED_RFDETR_CLASSES),
+        "normalize_imagenet": True,
+        "input_size": (384, 384),
+    },
 }
 
 
@@ -216,10 +227,9 @@ class VisionModelRegistry:
         config = TrainedDetectorConfig(
             classes=list(model_cfg.get("classes", DEFAULT_CLASSES)),
             decode_mode=model_cfg.get("decode_mode", "yolov5"),
-            # Forwarded generically so a future rfdetr entry CAN carry
-            # normalize_imagenet/input_size; no current entry sets
-            # them, so defaults (False / (640, 640)) apply today and
-            # live behaviour is unchanged.
+            # Forwarded generically: the rfdetr "killfeed" entry
+            # sets normalize_imagenet=True / input_size=(384, 384);
+            # other entries take the defaults (False / (640, 640)).
             normalize_imagenet=bool(model_cfg.get("normalize_imagenet", False)),
             input_size=tuple(model_cfg.get("input_size", (640, 640))),
             class_filter=class_filter,

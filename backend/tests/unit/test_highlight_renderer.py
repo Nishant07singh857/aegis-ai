@@ -55,7 +55,14 @@ def dirs(tmp_path):
     hl = tmp_path / "highlights"
     rec.mkdir()
     hl.mkdir()
-    return rec, hl
+    yield rec, hl
+    # Phase 40 Item B: real rendered media must not linger in pytest's
+    # retained tmp_path dirs (they filled /tmp across runs). Delete
+    # every .mp4/.gif this test created under tmp_path; sidecars and
+    # registry JSON are tiny and stay for debugging.
+    for media in tmp_path.rglob("*"):
+        if media.is_file() and media.suffix.lower() in {".mp4", ".gif"}:
+            media.unlink(missing_ok=True)
 
 
 # ── full real render ─────────────────────────────────────────────

@@ -255,6 +255,10 @@ class SceneManager:
         for name, scene_type in scene_configs:
             if name not in self.obs.scene_list:
                 await self.create_scene(name, scene_type)
+            elif name not in self.scenes:
+                # Scene already exists in OBS: register it locally so
+                # get_stats()/switch bookkeeping can see it.
+                self.scenes[name] = Scene(name=name, scene_type=scene_type)
         
         self._log.info(f"Broadcast scenes setup: {len(scene_configs)} scenes")
         return True

@@ -11,16 +11,38 @@ are dormant packages with zero production callers (inspection H8). The
 assertions only check the mock-backed SceneManager's own scene
 bookkeeping. A green run means the demo script ran — nothing more.
 See tests/e2e/README.md.
+
+Phase 40 (C6) cheap-fix: the two failing tests were rewritten
+onto the real ReplayController API (record_frame / trigger_replay;
+the aspirational start_buffer/create_clip/play_replay API never
+existed and was NOT resurrected). Green here is demo-level only
+-- it is NOT real e2e coverage of the production pipeline.
 """
 
 import pytest
 import asyncio
 from unittest.mock import AsyncMock, Mock
 
-from app.core.event_bus import EventBus
+import sys
+
+from app.core.event_bus import EventBus, EventPriority
+
+# NOTE: ``import app.core.event_bus as event_bus_module`` does NOT
+# give the module -- app/core/__init__.py binds ``event_bus`` to the
+# global EventBus() instance, shadowing the submodule attribute.
+event_bus_module = sys.modules["app.core.event_bus"]
 from app.broadcast.scene_manager import SceneManager
-from app.broadcast.replay_controller import ReplayController
+from app.broadcast.replay_controller import ReplayController, ReplayState
 from app.overlays.data_pusher import DataPusher, DataChannel
+
+
+@pytest.fixture(autouse=True)
+def _no_redis_retry_sleep(monkeypatch):
+    """Sleep guard: EventBus.connect() retries Redis with 1+2+4+8 s
+    backoff before the in-memory fallback. Shrink the module-level
+    delay (its documented test seam) so this demo does not add ~15 s
+    of real sleep per connect when Redis is absent."""
+    monkeypatch.setattr(event_bus_module, "CONNECT_RETRY_DELAY_S", 0.0)
 
 
 @pytest.mark.e2e
@@ -104,7 +126,7 @@ class TestBroadcastPipeline:
             event_type="fight_detected",
             data=fight_event,
             match_id="e2e_broadcast_match",
-            priority=1,  # CRITICAL
+            priority=EventPriority.CRITICAL
         )
         print("✓ Fight detected event published")
         
@@ -166,12 +188,15 @@ class TestBroadcastPipeline:
         scene_manager = SceneManager(mock_obs)
         await scene_manager.setup_broadcast_scenes()
         
-        replay_controller = ReplayController(mock_obs)
-        await replay_controller.start_buffer()
-        
+        # Sleep guard: obs_client=None, because trigger_replay with an
+        # OBS client sleeps min(duration/slow_motion, 15) s for real.
+        replay_controller = ReplayController(obs_client=None)
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1015.0)
+
         data_pusher = DataPusher(mock_overlay_server)
         await data_pusher.start()
-        
+
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         # STEP 1: Clutch Detected
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -190,7 +215,7 @@ class TestBroadcastPipeline:
             event_type="clutch_detected",
             data=clutch_event,
             match_id="e2e_broadcast_match",
-            priority=1,
+            priority=EventPriority.CRITICAL,
         )
         print(f"✓ Clutch detected: {clutch_event['player_name']} 1v4 ({clutch_event['probability']:.0%} win chance)")
         
@@ -260,46 +285,36 @@ class TestBroadcastPipeline:
         print("✓ CLUTCH WIN! ScoutOP wins 1v4!")
         
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        # STEP 4: Create Replay
+        # STEP 4: Create Replay (real API: trigger_replay queues a clip)
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        clip = replay_controller.create_clip(
-            title="ScoutOP 1v4 INSANE Clutch!",
-            start_offset=-15.0,
-            duration=20.0,
-            excitement=0.98,
+        clip_id = await replay_controller.trigger_replay(
+            feed_id="feed_1",
+            duration_seconds=20.0,
+            slow_motion=0.5,
+            fight_id="clutch_e2e_001",
+            highlight_type="clutch",
         )
-        
-        clip.tags = ["clutch", "1v4", "ScoutOP", "legendary"]
-        replay_controller.queue_replay(clip.clip_id)
-        
-        print(f"✓ Replay clip created: {clip.title}")
-        print(f"  Duration: {clip.duration_ms/1000:.1f}s")
-        print(f"  Excitement: {clip.excitement_score:.0%}")
-        
+        assert clip_id is not None and clip_id.startswith("replay_")
+        clip = replay_controller._pending_replays[-1]
+        assert clip.clip_id == clip_id
+        assert clip.source_feed == "feed_1"
+        assert clip.slow_motion_factor == 0.5
+        print(f"✓ Replay clip queued: {clip_id} at 0.5x speed")
+
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        # STEP 5: Play Replay
+        # STEP 5: Play Replay (scene switch + overlay; with no OBS
+        # client the controller itself stays IDLE -- demo-level only)
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        next_replay = replay_controller.get_next_replay()
-        
-        if next_replay:
-            await replay_controller.play_replay(next_replay.clip_id, speed=0.5)
-            await scene_manager.switch_to("Replay")
-            
-            # Push replay overlay
-            await data_pusher.push(DataChannel.MATCH_INFO, {
-                "replay_active": True,
-                "replay_title": next_replay.title,
-                "replay_speed": "0.5x",
-            })
-            
-            print(f"✓ Replay playing: {next_replay.title} at 0.5x speed")
-            
-            # Simulate replay duration
-            await asyncio.sleep(0.1)  # Would be actual replay duration
-            
-            await replay_controller.stop_replay()
-            print("✓ Replay finished")
-        
+        await scene_manager.switch_to("Replay")
+        await data_pusher.push(DataChannel.MATCH_INFO, {
+            "replay_active": True,
+            "replay_title": "ScoutOP 1v4 INSANE Clutch!",
+            "replay_speed": "0.5x",
+        })
+        assert scene_manager.active_scene == "Replay"
+        assert replay_controller.state == ReplayState.IDLE
+        print("✓ Replay scene active")
+
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         # STEP 6: Return to Live
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -310,15 +325,15 @@ class TestBroadcastPipeline:
         
         # Verify
         assert scene_manager.active_scene == "Main Camera"
-        assert replay_controller.state.value == "stopped"
-        assert replay_controller._total_replays_played == 1
+        assert replay_controller.state == ReplayState.IDLE
+        assert replay_controller.get_stats()["pending_replays"] == 1
+        assert replay_controller.get_buffer_duration("feed_1") == 15.0
         
         print("\n✅ Clutch → Focus → Replay → Playback pipeline works!")
         
         await data_pusher.stop()
-        await replay_controller.stop_buffer()
         await event_bus.disconnect()
-    
+
     @pytest.mark.asyncio
     async def test_full_match_broadcast_flow(self, mock_obs, mock_overlay_server):
         """
@@ -339,8 +354,10 @@ class TestBroadcastPipeline:
         scene_manager = SceneManager(mock_obs)
         await scene_manager.setup_broadcast_scenes()
         
-        replay_controller = ReplayController(mock_obs)
-        await replay_controller.start_buffer()
+        # Sleep guard: obs_client=None (see clutch test above).
+        replay_controller = ReplayController(obs_client=None)
+        replay_controller.record_frame("feed_1", timestamp=1000.0)
+        replay_controller.record_frame("feed_1", timestamp=1010.0)
         
         data_pusher = DataPusher(mock_overlay_server)
         await data_pusher.start()
@@ -386,7 +403,8 @@ class TestBroadcastPipeline:
         
         # Verify final state
         assert scene_manager.active_scene == "Match End"
-        
+        assert replay_controller.get_buffer_duration("feed_1") == 10.0
+        assert replay_controller.state == ReplayState.IDLE
+
         await data_pusher.stop()
-        await replay_controller.stop_buffer()
         await event_bus.disconnect()

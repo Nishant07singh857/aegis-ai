@@ -6,13 +6,14 @@ Async helpers, rate limiting, circuit breaker, and concurrency tools.
 
 import asyncio
 import time
+import traceback
 from typing import List, Any, Callable, Coroutine
 from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 
 from ..config import settings
-from ..db.error_scrub import scrub_exception, scrubbed_exception
+from ..db.error_scrub import scrub_db_error_text, scrub_exception
 
 logger = structlog.get_logger("aegis.utils.async")
 
@@ -28,19 +29,18 @@ def _db_secrets() -> list:
     return [settings.DATABASE_URL or ""]
 
 
-def _scrubbed_exc_info(exc: BaseException):
-    """``exc_info`` tuple whose formatted traceback prints ONLY the
-    scrubbed message (Phase 38, M-3).
+def _scrubbed_traceback(exc: BaseException) -> str:
+    """Formatted traceback with ONLY scrubbed text (Phase 38, M-3;
+    hardened Phase 40 Batch 5).
 
-    Mirror of ``app.db.base._scrubbed_exc_info`` (Phase 36, W1 /
-    N-1) — same guarantee, same shape: ``exc_info=True`` would print
-    the ORIGINAL exception's message as the traceback's final line,
-    so scrubbing only the log-message f-string is not enough. This
-    keeps the original frames (traceback source lines never carry
-    values) but substitutes the scrubbed surrogate as the exception
-    value, so the traceback's final line is scrubbed too.
+    Passing ``exc_info`` (even with a scrubbed surrogate exception)
+    still hands the renderer the ORIGINAL frames, and a locals-
+    printing renderer (structlog dev / rich) then leaks frame-local
+    values verbatim — measured in the Phase 40 full-suite run.
+    Formatting + scrubbing the whole text closes that channel.
     """
-    return (type(exc), scrubbed_exception(exc, secrets=_db_secrets()), exc.__traceback__)
+    text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    return scrub_db_error_text(text, secrets=_db_secrets())
 
 
 class CircuitState(str, Enum):
@@ -213,7 +213,7 @@ class AsyncUtils:
                 logger.error(
                     f"Task '{name}' failed: "
                     f"{scrub_exception(e, secrets=_db_secrets())}",
-                    exc_info=_scrubbed_exc_info(e),
+                    traceback_text=_scrubbed_traceback(e),
                 )
         
         return asyncio.create_task(wrapper(), name=name)

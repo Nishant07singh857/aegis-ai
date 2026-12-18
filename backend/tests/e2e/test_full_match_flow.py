@@ -104,7 +104,7 @@ class TestFullMatchFlow:
         assert len(orchestrator.team_agents) == 16
         for team_id, agent in orchestrator.team_agents.items():
             assert agent.team.alive_count == 4
-            assert agent.team.status.value == "looting"
+            assert agent.team.activity.value == "looting"
         print("✓ All 16 team agents ready")
         
         # Start all agents
