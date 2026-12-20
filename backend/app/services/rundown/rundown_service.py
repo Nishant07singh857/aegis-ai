@@ -56,6 +56,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.services.rundown")
 
@@ -378,7 +379,7 @@ class RundownService:
                     source="rundown_service",
                 )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("rundown event-bus publish failed", error=str(exc))
+            logger.warning("rundown event-bus publish failed", error=scrub_db_error_text(exc))
 
 
 #: Process-wide singleton used by the API router and app/main.py.

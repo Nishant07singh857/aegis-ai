@@ -14,6 +14,12 @@
 #
 # Staging intentionally reads no .env file: everything comes from the process
 # environment, exactly like production.
+#
+# Trained vision model: same wiring as production — host model directory
+# bind-mounted READ-ONLY at /app/models (default ../../backend/models;
+# override with AEGIS_MODEL_HOST_DIR), VISION_MODEL_PATH defaulting to
+# /app/models/best.onnx, model never baked into the image. Missing file →
+# logged "no_trained_model" + heuristic OCR fallback, not a crash.
 # =============================================================================
 
 name: aegis-staging
@@ -55,7 +61,14 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    volumes:
+      # Trained ONNX model(s), read-only — never baked into the image.
+      - ${AEGIS_MODEL_HOST_DIR:-../../backend/models}:/app/models:ro
     environment:
+      # Container-side model path (see header). Missing file → honest
+      # heuristic fallback, logged as "no_trained_model".
+      VISION_MODEL_PATH: ${VISION_MODEL_PATH:-/app/models/best.onnx}
+      AEGIS_MODEL_DIR: /app/models
       DATABASE_URL: postgresql+asyncpg://aegis:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the environment}@postgres:5432/aegis
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production

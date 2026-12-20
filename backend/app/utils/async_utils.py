@@ -173,7 +173,7 @@ class AsyncUtils:
                 last_exception = e
                 if attempt < max_retries - 1:
                     wait = delay * (backoff ** attempt)
-                    logger.warning(f"Retry {attempt + 1}/{max_retries} in {wait:.1f}s: {e}")
+                    logger.warning(f"Retry {attempt + 1}/{max_retries} in {wait:.1f}s: {scrub_exception(e, secrets=_db_secrets())}")
                     await asyncio.sleep(wait)
         
         raise last_exception

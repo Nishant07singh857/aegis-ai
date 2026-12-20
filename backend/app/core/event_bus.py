@@ -61,27 +61,32 @@ logger = structlog.get_logger("aegis.event_bus")
 CONNECT_RETRY_DELAY_S = 1.0
 
 
-def _scrubbed_exc_info(exc: BaseException):
-    """``exc_info`` tuple whose formatted traceback prints ONLY the
-    scrubbed message — the Phase 37 (``app.db.base``) surrogate
-    pattern, delegated so there is exactly one implementation.
+def _scrubbed_traceback(exc: BaseException) -> str:
+    """Formatted traceback with ONLY scrubbed text — the
+    ``app.db.base`` implementation, delegated so there is exactly
+    one. Callers log it as ``traceback_text=`` and never pass
+    ``exc_info``: even a scrubbed surrogate tuple hands the
+    renderer the original frames, and a locals-printing renderer
+    (structlog dev / rich) leaks frame-local values verbatim
+    (Phase 41 Batch 1, mirroring Phase 40 Batch 5 async_utils).
 
     Lazy import: keeps event_bus importable without the DB layer
     (the same reason ``_persist_event`` lazily imports its session
-    factory). ``exc_info=True`` would print the ORIGINAL exception's
-    message as the traceback's final line, so scrubbing only the
-    log-message f-string is not enough — a DB error embedding
-    DATABASE_URL would still reach the log via the traceback.
+    factory). ``exc_info=True`` would also print the ORIGINAL
+    exception's message as the traceback's final line, so scrubbing
+    only the log-message f-string is not enough — a DB error
+    embedding DATABASE_URL would still reach the log via the
+    traceback.
     """
-    from ..db.base import _scrubbed_exc_info as _base_scrubbed_exc_info
+    from ..db.base import _scrubbed_traceback as _base_scrubbed_traceback
 
-    return _base_scrubbed_exc_info(exc)
+    return _base_scrubbed_traceback(exc)
 
 
 def _scrubbed_text(exc: BaseException) -> str:
     """Scrubbed ``str(exc)`` for embedding in a log message.
 
-    Same lazy-import reason as ``_scrubbed_exc_info``. The configured
+    Same lazy-import reason as ``_scrubbed_traceback``. The configured
     DATABASE_URL is passed as a known secret so even a driver message
     echoing it verbatim is redacted.
     """
@@ -312,7 +317,7 @@ class EventBus:
 
             except (ConnectionError, TimeoutError) as e:
                 logger.warning(
-                    f"Redis connection attempt {attempt + 1}/{max_retries} failed: {e}"
+                    f"Redis connection attempt {attempt + 1}/{max_retries} failed: {_scrubbed_text(e)}"
                 )
                 if attempt < max_retries - 1:
                     await asyncio.sleep(retry_delay * (2 ** attempt))
@@ -323,7 +328,7 @@ class EventBus:
 
             except Exception as e:
                 # Phase 38 (M-3): scrub BOTH channels — the message
-                # f-string AND the traceback (see _scrubbed_exc_info).
+                # f-string AND the traceback (see _scrubbed_traceback).
                 # A DB error whose message embeds DATABASE_URL must
                 # never reach the log via either one. The bus still
                 # falls back to in-memory mode: Redis-independence is
@@ -331,7 +336,7 @@ class EventBus:
                 logger.error(
                     "Unexpected Redis connection error: "
                     f"{_scrubbed_text(e)}; continuing in-memory",
-                    exc_info=_scrubbed_exc_info(e),
+                    traceback_text=_scrubbed_traceback(e),
                 )
                 await self._enter_memory_mode()
                 return
@@ -473,7 +478,7 @@ class EventBus:
                     await conn.close()
                     logger.debug(f"Closed {name} Redis connection")
                 except Exception as e:
-                    logger.error(f"Error closing {name} connection: {e}")
+                    logger.error(f"Error closing {name} connection: {_scrubbed_text(e)}")
         
         logger.info("EventBus disconnected")
     
@@ -604,20 +609,20 @@ class EventBus:
             return event.event_id
             
         except RedisError as e:
-            logger.error(f"Redis error publishing event {event_type}: {e}")
+            logger.error(f"Redis error publishing event {event_type}: {_scrubbed_text(e)}")
             self._stats["events_failed"] += 1
             self._add_to_dead_letter(record, str(e))
             return None
 
         except Exception as e:
             # Phase 38 (M-3): scrub BOTH channels — the message
-            # f-string AND the traceback (see _scrubbed_exc_info). A
+            # f-string AND the traceback (see _scrubbed_traceback). A
             # subscriber/DB error whose message embeds DATABASE_URL
             # must never reach the log via either one.
             logger.error(
                 f"Unexpected error publishing event {event_type}: "
                 f"{_scrubbed_text(e)}",
-                exc_info=_scrubbed_exc_info(e),
+                traceback_text=_scrubbed_traceback(e),
             )
             self._stats["events_failed"] += 1
             return None
@@ -833,14 +838,14 @@ class EventBus:
                 
             except Exception as e:
                 # Phase 38 (M-3): scrub BOTH channels — the message
-                # f-string AND the traceback (see _scrubbed_exc_info).
+                # f-string AND the traceback (see _scrubbed_traceback).
                 # A subscriber callback can raise a DB error whose
                 # message embeds DATABASE_URL; it must never reach
                 # the log via either one.
                 logger.error(
                     f"Subscriber {subscriber_id} error: {_scrubbed_text(e)}",
                     event_type=event_type,
-                    exc_info=_scrubbed_exc_info(e)
+                    traceback_text=_scrubbed_traceback(e)
                 )
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -914,10 +919,10 @@ class EventBus:
                 break
             except Exception as e:
                 # Phase 38 (M-3): scrub BOTH channels — the message
-                # f-string AND the traceback (see _scrubbed_exc_info).
+                # f-string AND the traceback (see _scrubbed_traceback).
                 logger.error(
                     f"Event processing error: {_scrubbed_text(e)}",
-                    exc_info=_scrubbed_exc_info(e),
+                    traceback_text=_scrubbed_traceback(e),
                 )
     
     async def _process_event(self, record: EventRecord) -> None:
@@ -938,7 +943,7 @@ class EventBus:
         except Exception as e:
             record.status = EventStatus.FAILED
             record.error_count += 1
-            record.last_error = str(e)
+            record.last_error = _scrubbed_text(e)
             
             # Retry or move to dead letter
             if record.retry_count < record.max_retries:
@@ -948,7 +953,7 @@ class EventBus:
                 await asyncio.sleep(delay)
                 self._enqueue_for_processing(record.event.priority.value, record)
             else:
-                self._add_to_dead_letter(record, str(e))
+                self._add_to_dead_letter(record, _scrubbed_text(e))
     
     async def _persist_event(self, event: BaseEvent) -> None:
         """Persist event to the ``event_store`` table for long-term storage.
@@ -986,7 +991,7 @@ class EventBus:
         except Exception as e:
             # Never break the event flow on a persistence failure.
             # Phase 38 (M-3, 5th site — beyond the brief's 4
-            # exc_info=True sites): this is a DB error by
+            # exc_info sites): this is a DB error by
             # construction, so its raw str() can embed DATABASE_URL;
             # scrub it like every other DB-error log line.
             logger.warning(
@@ -1003,7 +1008,9 @@ class EventBus:
     def _add_to_dead_letter(self, record: EventRecord, error: str) -> None:
         """Add failed event to dead letter queue"""
         record.status = EventStatus.DEAD_LETTER
-        record.last_error = error
+        # Phase 41 (3F): choke point — dead-letter last_error is
+        # surfaced via status; scrub whatever string arrived.
+        record.last_error = _scrubbed_text(error)  # type: ignore[arg-type]
         
         self._dead_letter_queue.append(record)
         
@@ -1038,12 +1045,12 @@ class EventBus:
                         self._dead_letter_queue.remove(record)
                         logger.info(f"Dead letter event recovered: {record.event.event_id}")
                     except Exception as e:
-                        logger.warning(f"Dead letter retry failed: {e}")
+                        logger.warning(f"Dead letter retry failed: {_scrubbed_text(e)}")
                         
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"Dead letter processing error: {e}")
+                logger.error(f"Dead letter processing error: {_scrubbed_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # EVENT HISTORY
@@ -1211,7 +1218,7 @@ class EventBus:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"Health check error: {e}")
+                logger.error(f"Health check error: {_scrubbed_text(e)}")
 
     async def health_check(self) -> Dict[str, Any]:
         """Get event bus health status"""

@@ -12,6 +12,7 @@ from typing import Dict, Optional, Any, Set
 from dataclasses import dataclass, field
 from enum import Enum
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.overlays.data")
 
@@ -266,7 +267,7 @@ class DataPusher:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Push loop error: {e}")
+                self._log.error(f"Push loop error: {scrub_db_error_text(e)}")
     
     def _get_overlay_for_channel(self, channel: DataChannel) -> Optional[str]:
         """Get the overlay type for a data channel"""

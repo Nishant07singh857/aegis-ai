@@ -8,6 +8,7 @@ Production-grade with connection pooling, retry logic, health checks
 import asyncio
 import time
 import logging
+import traceback
 from typing import AsyncGenerator, Optional, Any, Dict, NoReturn
 from contextlib import asynccontextmanager
 
@@ -45,20 +46,25 @@ def _db_secrets() -> list:
     return [settings.DATABASE_URL or ""]
 
 
-def _scrubbed_exc_info(exc: BaseException):
-    """``exc_info`` tuple whose formatted traceback prints ONLY the
-    scrubbed message (Phase 36, W1 / N-1).
+def _scrubbed_traceback(exc: BaseException) -> str:
+    """Formatted traceback with ONLY scrubbed text (Phase 36, W1 /
+    N-1; hardened Phase 41 Batch 1, mirroring the Phase 40 Batch 5
+    fix in ``app.utils.async_utils.create_task_safe``).
 
     ``exc_info=True`` would print the ORIGINAL exception's message as
     the traceback's final line, so scrubbing only the log-message
-    f-string is not enough — the secret would still reach the log
-    via the traceback. This keeps the original frames (traceback
-    source lines never carry values) but substitutes the scrubbed
-    surrogate as the exception value, so the traceback's final line
-    is scrubbed too. (The printed type name becomes the surrogate's
-    plain ``Exception``; the log call's own text still names the site.)
+    f-string is not enough. The Phase 36 surrogate ``exc_info``
+    tuple fixed that line but still handed the renderer the
+    ORIGINAL frames, and a locals-printing renderer (structlog
+    dev / rich) then leaks frame-local values verbatim. Formatting
+    + scrubbing the whole text closes that channel: callers log
+    this string (stdlib sites as a ``%s`` arg, structlog sites as
+    ``traceback_text=``) and never pass ``exc_info`` at all.
     """
-    return (type(exc), scrubbed_exception(exc, secrets=_db_secrets()), exc.__traceback__)
+    text = "".join(
+        traceback.format_exception(type(exc), exc, exc.__traceback__)
+    )
+    return scrub_db_error_text(text, secrets=_db_secrets())
 
 
 def _scrub_params_value(value: Any, *, _depth: int = 0) -> Any:
@@ -661,8 +667,9 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         except SQLAlchemyError as e:
             await session.rollback()
             logger.error(
-                f"Database session error: {scrub_db_error_text(e, secrets=_db_secrets())}",
-                exc_info=_scrubbed_exc_info(e),
+                "Database session error: %s\n%s",
+                scrub_db_error_text(e, secrets=_db_secrets()),
+                _scrubbed_traceback(e),
             )
             # Phase 37 (N-1): re-raise the SCRUBBED surrogate, never
             # the raw exception — a driver message can embed the
@@ -674,8 +681,9 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         except Exception as e:
             await session.rollback()
             logger.error(
-                f"Unexpected session error: {scrub_db_error_text(e, secrets=_db_secrets())}",
-                exc_info=_scrubbed_exc_info(e),
+                "Unexpected session error: %s\n%s",
+                scrub_db_error_text(e, secrets=_db_secrets()),
+                _scrubbed_traceback(e),
             )
             # Deliberately a BARE re-raise, not a scrubbed surrogate:
             # this branch catches exceptions from the ENDPOINT body
@@ -714,8 +722,9 @@ async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
         except SQLAlchemyError as e:
             await session.rollback()
             logger.error(
-                f"Database context error: {scrub_db_error_text(e, secrets=_db_secrets())}",
-                exc_info=_scrubbed_exc_info(e),
+                "Database context error: %s\n%s",
+                scrub_db_error_text(e, secrets=_db_secrets()),
+                _scrubbed_traceback(e),
             )
             # Phase 37 (N-1): scrubbed surrogate, same type — see
             # get_db above.
@@ -723,8 +732,9 @@ async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
         except Exception as e:
             await session.rollback()
             logger.error(
-                f"Database context error: {scrub_db_error_text(e, secrets=_db_secrets())}",
-                exc_info=_scrubbed_exc_info(e),
+                "Database context error: %s\n%s",
+                scrub_db_error_text(e, secrets=_db_secrets()),
+                _scrubbed_traceback(e),
             )
             # Bare re-raise by design: this branch catches the
             # CALLER's own exceptions (HTTPException, application
@@ -769,8 +779,9 @@ async def get_db_with_retry(
             last_exception = e
             await session.rollback()
             logger.error(
-                f"Database error (non-retryable): {scrub_db_error_text(e, secrets=_db_secrets())}",
-                exc_info=_scrubbed_exc_info(e),
+                "Database error (non-retryable): %s\n%s",
+                scrub_db_error_text(e, secrets=_db_secrets()),
+                _scrubbed_traceback(e),
             )
             # Phase 37 (N-1): restore the exception TYPE where it is
             # a SQLAlchemy error (e.g. IntegrityError,
@@ -847,8 +858,9 @@ async def init_db() -> None:
 
     except Exception as e:
         logger.error(
-            f"❌ Database initialization failed: {scrub_db_error_text(e, secrets=_db_secrets())}",
-            exc_info=_scrubbed_exc_info(e),
+            "❌ Database initialization failed: %s\n%s",
+            scrub_db_error_text(e, secrets=_db_secrets()),
+            _scrubbed_traceback(e),
         )
         # Phase 37 (N-1): re-raise the SCRUBBED surrogate, never the
         # raw exception. Every failure here is DB-originated
@@ -877,8 +889,9 @@ async def close_db() -> None:
         logger.info("✅ Database connections closed")
     except Exception as e:
         logger.error(
-            f"Error closing database: {scrub_db_error_text(e, secrets=_db_secrets())}",
-            exc_info=_scrubbed_exc_info(e),
+            "Error closing database: %s\n%s",
+            scrub_db_error_text(e, secrets=_db_secrets()),
+            _scrubbed_traceback(e),
         )
 
 

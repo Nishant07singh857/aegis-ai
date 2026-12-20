@@ -34,6 +34,7 @@ import pytest
 from sqlalchemy import JSON
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 # --- fpdf stub: REUSED from the Phase 33 DB-boot suite --------------------
 # app.main pulls in the dossiers router, which imports fpdf2. fpdf2 is not
@@ -122,7 +123,14 @@ class _FakeReportService:
 def ctx(tmp_path):
     """File-SQLite engine + users + tokens + TestClient, torn down after."""
     db_path = tmp_path / "p32.db"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    # NullPool: this fixture's maker is used from BOTH the TestClient
+    # portal loop and asyncio.run() in the test thread (deactivation).
+    # A pooled aiosqlite connection created in one loop and reused in
+    # the other can hang execute() forever (Phase 41 M-2 exposed this
+    # when deactivation started closing sockets mid-test).
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool, connect_args={"timeout": 3}
+    )
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     _sqlite_friendly_metadata()
 
@@ -248,11 +256,16 @@ def test_ws_live_action_fails_closed_after_deactivation(ctx):
         # Active: control action succeeds.
         ack = _ws_action_ack(ws, "start_scrim")
         assert ack.get("status") == "success", f"active action ack: {ack}"
-        # Kill switch mid-connection, then the NEXT action fails closed
-        # even though the socket never reconnected.
+        # Kill switch mid-connection. Phase 41 (M-2) strengthened this:
+        # deactivation now CLOSES the socket immediately (4403) instead
+        # of merely acking the next action "unauthorized" — read-only
+        # frames stop too. Fail closed, stronger than Phase 32.
         assert _run(_deactivate(ctx["maker"], ctx["cup_id"])) == 2
-        ack = _ws_action_ack(ws, "start_scrim")
-        assert ack.get("status") == "unauthorized", f"deactivated ack: {ack}"
+        from starlette.websockets import WebSocketDisconnect
+
+        with pytest.raises(WebSocketDisconnect) as excinfo:
+            _ws_action_ack(ws, "start_scrim")
+        assert excinfo.value.code == 4403
 
 
 def test_ws_live_role_checks_intact(ctx):

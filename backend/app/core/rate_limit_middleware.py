@@ -88,6 +88,7 @@ import redis.asyncio as redis
 import structlog
 
 from app.config import settings
+from ..db.error_scrub import scrub_db_error_text
 from app.core.security import security_manager
 
 logger = structlog.get_logger("aegis.core.rate_limit")
@@ -225,7 +226,7 @@ async def check_rate_limit(key: str, max_requests: int, window_seconds: int = 60
             logger.warning(
                 "Redis unavailable for rate limiting; degraded to single-node "
                 "in-memory limiter (limits are per-process until Redis recovers)",
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
 
     # Degraded path: per-process sliding window. Still protective on a
@@ -304,7 +305,7 @@ class RateLimitMiddleware:
                 "Rate limit check failed; denying request (fail closed)",
                 rule=rule_name,
                 ip=ip,
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
             await self._deny_http(send, max_requests, rule_name, ip, scope.get("path", ""))
             return
@@ -338,7 +339,7 @@ class RateLimitMiddleware:
                 "WS rate limit check failed; refusing handshake (fail closed)",
                 rule=rule_name,
                 ip=ip,
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
             await send(
                 {"type": "websocket.close", "code": 1011, "reason": "Rate limit check unavailable"}

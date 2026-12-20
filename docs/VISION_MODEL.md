@@ -3,12 +3,22 @@
 How the optional trained ONNX models plug into the Phase-14 heuristic
 vision pipeline, and exactly what happens when they aren't there.
 
+> **Phase 40 update (2026-12-18, Phase 41 docs-honesty batch):** the
+> shipped killfeed default is now **RF-DETR** (`decode_mode="rfdetr"`,
+> single class `killfeed_entry`), flipped in Phase 40 after the real
+> `best.onnx` was smoke-tested (`docs/PHASE40_FINAL_LEDGER.md` §3).
+> Earlier revisions of this doc described only the YOLOv8
+> panel/entry layout — that decode remains available by explicit
+> override, but it is no longer the default. The model is still
+> **inert while `VISION_MODEL_PATH` is unset/missing**: the heuristic
+> OCR fallback is then the whole story, exactly as below.
+
 Two models are supported:
 
 | model | pipeline | classes | backs |
 |---|---|---|---|
 | fight model | `app/ml/fight_detection/` | 7 fight classes | `fight_detector`, `knock_detector` (generic chain) |
-| kill-feed model | `app/ml/killfeed_detection/` | `killfeed_panel`, `killfeed_entry` | `killfeed` (hybrid: model localises, OCR reads) |
+| kill-feed model | `app/ml/killfeed_detection/` | `killfeed_entry` (single class, RF-DETR default) | `killfeed` (hybrid: model localises, OCR reads) |
 
 ## The honest summary
 
@@ -35,27 +45,77 @@ not here.
    intentionally not committed — models are large binaries).
 3. Point the backend at it (step 3 below).
 
-### Kill-feed model (the Phase 15 W2 pipeline)
+### Kill-feed model (shipped default: RF-DETR, Phase 40)
 
-1. Train, evaluate and export per `docs/TRAINING.md`:
-   `backend/app/ml/training/train.py` → `evaluate.py` → `export.py`
-   produces `killfeed.onnx` (single output `(1, 4+2, 8400)`, opset 17 —
-   the ultralytics YOLOv8 export layout, decoded with
-   `decode_mode="yolov8"`).
-2. Copy the verified file somewhere the backend can read it, e.g.
-   `backend/models/killfeed_v1.onnx` (versioned names when you iterate).
+The registry (`backend/app/ml/registry.py`, `DETECTOR_MODEL_CONFIG`)
+defaults `killfeed` to `decode_mode="rfdetr"`, classes
+`["killfeed_entry"]`, `normalize_imagenet=True`,
+`input_size=(384, 384)`. The verified export (`best.onnx`,
+smoke-tested 2026-12-17, Phase 40 ledger §3): 107,641,697 B, fp32,
+opset 17, input `[1,3,384,384]`, outputs `dets (1,300,4)` +
+`labels (1,300,2)` — **single class**, so `labels` is
+`killfeed_entry` + background and there is no panel output (panel
+localisation remains the heuristic OCR region's job). Preprocess is
+a direct **stretch-resize to 384×384 + ImageNet norm, no letterbox**
+(letterbox measured max score ~0.005 on real entry frames; stretch
+measured max logit 1.38, sigmoid ~0.80, with correct entry boxes).
+Measured real-model recall: **43/63 entry frames detected at
+threshold 0.25** on the Phase-23 360p entry set; 720p
+re-measurement is still pending, so the heuristic fallback stays.
+
+The Phase-15 YOLOv8 pipeline (`docs/TRAINING.md`:
+`backend/app/ml/training/train.py` → `evaluate.py` → `export.py`,
+single output `(1, 4+2, 8400)`, 2-class `killfeed_panel` /
+`killfeed_entry`, `decode_mode="yolov8"`) remains supported for a
+YOLO export via explicit override — it is not the shipped default.
+
+1. Copy the verified file somewhere the backend can read it, e.g.
+   `backend/models/best.onnx` (versioned names when you iterate).
+   No model file is committed (`.gitignore` covers
+   `backend/models/*.onnx`).
 3. Point the backend at it:
 
 ```bash
-export VISION_MODEL_PATH=/opt/aegis/models/killfeed_v1.onnx
+export VISION_MODEL_PATH=/opt/aegis/models/best.onnx
 # or relative to AEGIS_MODEL_DIR (default: backend/models):
-export VISION_MODEL_PATH=killfeed_v1.onnx
+export VISION_MODEL_PATH=best.onnx
 ```
 
 Also see the `VISION_MODEL_PATH` / `AEGIS_MODEL_DIR` entries in
 `backend/.env.example`. No secrets are involved — it is a local file
 path, not a credential. Never commit a model file; never commit a
 `.env` with real paths if you consider them sensitive.
+
+### Docker / compose (the supported stack)
+
+Every compose file that defines a backend service (dev, staging, prod,
+and both cluster nodes) bind-mounts the host model directory
+**read-only** at `/app/models` and defaults
+`VISION_MODEL_PATH=/app/models/best.onnx` with `AEGIS_MODEL_DIR=/app/models`.
+So for `make up` (dev) — and staging/prod alike — the whole procedure is:
+
+1. Put the trained file at `backend/models/best.onnx` on the host
+   (see `backend/models/README.md`; gitignored, never committed).
+2. Start the stack. No env editing needed.
+
+The model is deliberately **not** baked into the backend image (the
+Dockerfiles copy only `app/` + `alembic/`). Overrides, all from the
+shell environment before `docker compose up`:
+
+- Different filename: `VISION_MODEL_PATH=/app/models/<name>.onnx`
+  (this is the *container-side* path).
+- Model directory elsewhere on the host (staging/prod):
+  `AEGIS_MODEL_HOST_DIR=/opt/aegis/models`.
+
+If `best.onnx` is absent the backend still boots: the registry logs
+`no_trained_model` and vision runs 100% heuristic, exactly as on bare
+metal with the env var unset. Two container specifics: the backend
+runs as uid 10001, so the file must be world-readable
+(`chmod a+r backend/models/best.onnx`); and both backend Dockerfiles
+install a pinned `onnxruntime` wheel (only that — not the full `ml`
+extra with torch/ultralytics/paddle, which the ONNX path never
+imports), because `onnxruntime` is listed in the `ml` extra but never
+declared as a dependency, so it is absent from `poetry.lock`.
 
 ## Configuration reference
 
@@ -68,9 +128,14 @@ path, not a credential. Never commit a model file; never commit a
 | `class_filter` | detector config / `detect()` kwarg | `None` (all) | e.g. `["player_knocked"]` to keep only some classes. |
 | `max_detections` | detector config | `300` | Cap after NMS, highest-confidence first. |
 
-Runtime deps (all free, CPU-only): `onnxruntime` + OpenCV, both in
-the backend `ml` extra — `pip install '.[ml]'`. Both are imported
-lazily; importing `app.ml` without them works fine.
+Runtime deps (all free, CPU-only): `onnxruntime` + OpenCV, both
+imported lazily; importing `app.ml` without them works fine. OpenCV
+(`opencv-python-headless`) is a core backend dependency. `onnxruntime`
+is named in the `ml` extra but never declared as a dependency, so it
+is absent from `poetry.lock` and installing the extra does not provide
+it — the Dockerfiles install a pinned `onnxruntime` wheel directly
+(see Docker / compose above), and on bare metal you must install
+`onnxruntime` yourself.
 
 ## Fallback chain
 
@@ -118,7 +183,7 @@ Rules:
 |---|---|---|
 | `fight_detector` | all 7 (`player_shooting`, `player_knocked`, `explosion`, `muzzle_flash`, `blood_effect`, `damage_indicator`, `knock_animation`) | `yolov5` |
 | `knock_detector` | `player_knocked`, `knock_animation`, `blood_effect`, `damage_indicator` | `yolov5` |
-| `killfeed` | `killfeed_panel`, `killfeed_entry` | `yolov8` |
+| `killfeed` | `killfeed_entry` (single class) | `rfdetr` (shipped default; `yolov8` 2-class panel/entry by explicit override) |
 
 Any other name → `get_detector()` returns `None` (heuristic path).
 
@@ -150,10 +215,11 @@ The hybrid is a `KillFeedDetector` subclass: same `name`
 `extra_data["events"]` NormalizedEvents — `runtime.py` needs no
 contract changes. `extra_data["chain_source"]` records
 `"trained_model+ocr"` vs the heuristic path, so operators can see
-which engine answered. Until a real `killfeed.onnx` exists AND its
-entry recall is measured high on real footage, the whole-region
-heuristic fallback stays active — the hybrid never trusts the model
-blindly.
+which engine answered. A real model now exists and is measured
+(43/63 @ 0.25 on 360p entry frames, Phase 40 ledger §3), but that
+recall is not high enough to drop the whole-region heuristic
+fallback, and the model is inert until `VISION_MODEL_PATH` points
+at it — the hybrid never trusts the model blindly.
 
 ## Result shape contract
 
@@ -184,7 +250,24 @@ reconfigure `TrainedDetectorConfig`:
 - Preprocess letterboxes the BGR frame (keeps aspect ratio, gray
   padding) and maps boxes back to original frame pixels.
 
-### Kill-feed model (`decode_mode="yolov8"`)
+### Kill-feed model, shipped default (`decode_mode="rfdetr"`)
+
+RF-DETR export layout (verified against the real `best.onnx`,
+Phase 40 ledger §3; decoder in `backend/app/ml/trained_detector.py`):
+
+- Input: `(1, 3, 384, 384)`, RGB, float32, **direct stretch-resize**
+  (no letterbox/gray padding) + **ImageNet normalisation**; boxes
+  map back to frame coordinates with per-axis scales.
+- Outputs: TWO tensors — `dets (1,300,4)` (normalised cxcywh) +
+  `labels (1,300,2)` raw logits, background in the last slot.
+  Single foreground class `killfeed_entry` (class_id 0); a labels
+  width ≠ `len(classes)+1`, or a dets/labels query-count mismatch,
+  raises a named `ValueError` instead of silently mislabelling.
+- Decode: sigmoid over foreground logits, confidence threshold +
+  NMS as configured. Inert while `VISION_MODEL_PATH` is
+  unset/missing — heuristic OCR fallback unchanged.
+
+### Kill-feed model, override (`decode_mode="yolov8"`)
 
 Produced by `KillFeedExporter` (`model.export(format="onnx")` on an
 ultralytics YOLOv8 model); verified against ultralytics 8.4.182, the

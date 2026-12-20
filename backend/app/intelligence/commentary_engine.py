@@ -9,6 +9,7 @@ import time
 import random
 import structlog
 from typing import Optional, Dict, Any
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.commentary")
 
@@ -136,7 +137,7 @@ Response: Only the commentary line, nothing else."""
             return response['message']['content'].strip()
 
         except Exception as e:
-            logger.debug(f"Ollama generation failed: {e}")
+            logger.debug(f"Ollama generation failed: {scrub_db_error_text(e)}")
             return None
 
     def _template_commentary(self, event_type: str, context: Dict[str, Any]) -> str:

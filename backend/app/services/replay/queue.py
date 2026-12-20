@@ -123,6 +123,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.replay.queue")
 
@@ -512,7 +513,7 @@ class ReplayQueue:
                     entry.feed_id, entry.window_start, entry.window_end
                 )
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("replay_queue_recording_lookup_failed", error=str(exc)[:200])
+                logger.warning("replay_queue_recording_lookup_failed", error=scrub_db_error_text(exc)[:200])
         if found is None:
             entry.is_video = False
             entry.render_status = "no_source"
@@ -669,7 +670,7 @@ class ReplayQueue:
             if isinstance(data, dict):
                 self.handle_candidate(data)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("replay_candidate_handler_failed", error=str(exc)[:200])
+            logger.warning("replay_candidate_handler_failed", error=scrub_db_error_text(exc)[:200])
 
     def handle_candidate(self, payload: Dict[str, Any]) -> Optional[ReplayQueueEntry]:
         """Consume one ``replay.candidate`` hand-off (live director's
@@ -768,7 +769,7 @@ class ReplayQueue:
             logger.info("replay_queue_subscribed", topic=CANDIDATE_EVENT_TYPE)
             return self._subscriber_id
         except Exception as exc:
-            logger.warning("replay_queue_subscribe_failed", error=str(exc)[:200])
+            logger.warning("replay_queue_subscribe_failed", error=scrub_db_error_text(exc)[:200])
             return None
 
     # ── take / dismiss ─────────────────────────────────────────

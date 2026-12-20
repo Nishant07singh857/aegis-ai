@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional
 import structlog
 
 from .mixer import default_audio_dir
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.audio.game_audio")
 
@@ -217,7 +218,7 @@ class GameAudioCapture:
                     cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
                 )
             except OSError as exc:
-                self._last_error = f"failed to launch scrcpy: {exc}"
+                self._last_error = f"failed to launch scrcpy: {scrub_db_error_text(exc)}"
                 return {"recording": False, "route": "none", "error": self._last_error}
             # Give scrcpy a moment: an immediate exit means the flags/device failed.
             time.sleep(2.0)

@@ -29,7 +29,7 @@ topics that did not exist before Phase 22.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 #: canonical name -> set of legacy alias names (published, stable).
 CANONICAL_EVENT_ALIASES: Dict[str, Set[str]] = {
@@ -124,11 +124,3 @@ async def emit_insight_generated(
         )
     except Exception:  # pragma: no cover - defensive
         return None
-
-
-def alias_subscriber_types(event_types: Iterable[str]) -> Set[str]:
-    """Expand a subscription list with equivalents (helper for callers)."""
-    out: Set[str] = set()
-    for t in event_types:
-        out |= equivalent_names(t)
-    return out

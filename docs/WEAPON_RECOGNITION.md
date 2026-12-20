@@ -4,6 +4,36 @@
 this document was measured by W5 (who built none of this) on the
 held-out evaluation set only. Nothing here is a builder claim.
 
+> **Phase 32/40 addendum (2026-12-18, Phase 41 docs-honesty batch) —
+> read this before the headline numbers below.** The §2 numbers were
+> measured **pre-margin-gate** (threshold 0.55, no margin gate) and no
+> longer describe shipped emission behaviour. Since Phase 32 the
+> shipped matcher (`backend/app/vision/detectors/icon_matcher.py`,
+> `MARGIN_THRESHOLD = 0.15`, clamped on read to `[0.15, 1.0]`)
+> **abstains** (`weapon = None`) unless the best family beats the best
+> other family by ≥ 0.15. On the same held-out set that gate yields
+> **79 % class precision on the emitted slice — only 24/357 identified
+> entries, ≈6.7 % coverage** (measured in §2.6 below; no new
+> measurement is claimed here). So shipped behaviour trades the
+> pre-gate 48.2 % accuracy at 99.4 % coverage for far fewer, more
+> precise labels and honest unknowns everywhere else; the 88.5 %
+> no-template mislabel rate below is likewise a pre-gate figure, not
+> the shipped rate (the post-gate unseen-class rate was not
+> re-measured on this set — do not quote either number as current
+> without that caveat).
+>
+> **Entry detection ≠ weapon classification (Phase 40).** Killfeed
+> *entry localisation* now has an RF-DETR path: the registry
+> (`backend/app/ml/registry.py`) defaults `killfeed` to
+> `decode_mode="rfdetr"`, single class `killfeed_entry`, 384×384
+> stretch-resize + ImageNet norm, inert while `VISION_MODEL_PATH` is
+> unset/missing (heuristic OCR fallback unchanged). Measured on the
+> Phase-23 entry set: **43/63 entry frames detected at threshold
+> 0.25** (360p; `docs/PHASE40_FINAL_LEDGER.md` §3). Weapon
+> *classification* inside an entry is unchanged — still the
+> template matcher + margin gate described here. Production ≥720p
+> remains unmeasured (§3 item 3).
+
 **The acceptance bar vs the measurement, up front.** The user's bar
 was: *every gun icon, every utility, dull icons too.* The system does
 **not** meet that bar at 360p, and this document publishes the real
@@ -59,9 +89,12 @@ is dull (mean luminance 47.6–116.1).
 `backend/app/vision/detectors/icon_matcher.py` — multi-scale
 normalised cross-correlation (`cv2.matchTemplate`, TM_CCOEFF_NORMED),
 scales (0.85, 1.0, 1.15), 4× cubic upscale, shipped defaults
-**threshold 0.55, marker threshold 0.50, preprocess "none"**.
+**threshold 0.55, marker threshold 0.50, preprocess "none", margin
+threshold 0.15 (Phase 32)**.
 Emission rule: the best-scoring family wins; a weapon is emitted only
-if that family is identified **and** score ≥ threshold; an
+if that family is identified, score ≥ threshold, **and** it beats the
+best other family by ≥ 0.15 (margin gate — below that the matcher
+abstains with `weapon = None`); an
 `unknown_*` win or a low score yields `weapon = None` (honest
 unknown). Output is **class-level only** (`ar`, `smg`, `sniper`,
 `dmr`, `frag_grenade`, `pistol`) with payload
@@ -86,11 +119,14 @@ mode decisively helps dull icons**; the shipped default stays
 ### 1.5 Event flow & highlight triggers
 
 Parsed entries become `NormalizedEvent`s (kill/knock, headshot flag,
-class-level weapon). Weapon data feeds the live highlight paths:
-`clip_detector.check_weapon_highlight` (frag_grenade → grenade clip,
-sniper path) and `services/replay/highlight_triggers.py` (grenade
-multi-kill, sniper triple) — both consume the class ids exactly as
-emitted. Consequence of §2: grenade highlights rest on the one
+class-level weapon). Weapon data feeds `services/replay/highlight_triggers.py` (grenade
+multi-kill, sniper triple), which consumes the class ids exactly as
+emitted. The other consumer, `clip_detector.check_weapon_highlight`
+(frag_grenade → grenade clip, sniper path), is **dormant**: the clip
+detector is constructed only in the dormant agent orchestrator
+(`backend/app/agents/orchestrator.py`), not on the live path
+(corrected Phase 41; the earlier "live highlight paths" wording
+overstated the clip half). Consequence of §2: grenade highlights rest on the one
 perfect class; sniper highlights on a high-precision class; any
 future trigger keyed on `ar`/`smg`/`dmr` inherits the confusion
 measured below (AR↔SMG especially) and should not be built on this
@@ -169,7 +205,7 @@ not a live feature.
   no-template classes 26 (lmg_box 14, bullpup 5, unknown_lmgT 4,
   vehicle 3). Pistol has a template but **zero** held-out instances.
 
-### 2.2 Headline results (shipped config: none / 0.55 / 0.50)
+### 2.2 Headline results (pre-Phase-32 config: none / 0.55 / 0.50, no margin gate — see addendum)
 
 | Metric | Overall | Dull (n=236 id.) | Clean (n=121 id.) |
 |---|---|---|---|
@@ -230,7 +266,7 @@ Emitted accuracy on identified classes + unseen behaviour, per mode:
 
 | Mode | Family acc | Class acc | Dull class acc | Clean class acc | Coverage | Unseen abstention |
 |---|---|---|---|---|---|---|
-| **none (shipped)** | **43.7 %** | 48.2 % | 39.4 % | 65.3 % | 99.4 % | 75.9 % |
+| **none (pre-Phase-32)** | **43.7 %** | 48.2 % | 39.4 % | 65.3 % | 99.4 % | 75.9 % |
 | clahe | 39.8 % | 49.0 % | 39.8 % | 66.9 % | 98.6 % | 75.9 % |
 | histeq | 41.7 % | **56.9 %** | **50.0 %** | 70.2 % | 92.4 % | **58.3 %** |
 | bin | 32.8 % | 35.3 % | **26.3 %** | 52.9 % | 73.9 % | 90.7 % |
@@ -292,7 +328,8 @@ confident, wrong weapon label in production today.
   calibration mandate): *separate* per-marker thresholds, tuned on
   the full parser.
 - **icon_preprocess:** kept at `none` (§2.4).
-- Diagnostic for future work (not an allowed W5 knob): a
+- Diagnostic for future work (not an allowed W5 knob; **shipped
+  in Phase 32** — see addendum at top): a
   score-**margin** gate (best − second ≥ 0.15) yields 79 % class
   precision — on only 24/357 entries. Margin, template-size
   normalisation, and slot-tight crops (instead of whole-entry
@@ -419,7 +456,7 @@ the one the data was built for:
   a multi-class icon classifier needs. The matcher's *raw top-1 +
   margin* can auto-label new VOD entries for human spot-verification
   (margin ≥ 0.15 slice is 79 % precise — a useful pre-labeller, not a
-  labeller).
+  labeller; that gate has shipped since Phase 32, see addendum).
 2. **A trained classifier fixes the structural flaws**: it scores the
   whole glyph at once (no sub-window wins), learns smg-vs-AR from
   hundreds of examples instead of 2 templates, and can output a

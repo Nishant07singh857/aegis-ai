@@ -24,6 +24,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api import ws_sessions
 from app.core.security import VALID_ROLES, security_manager
 from app.db.models.enums import UserRole
 from app.db.models.observer_slot import ObserverSlot
@@ -293,6 +294,17 @@ class UserService:
         if is_active is not None:
             user.is_active = is_active
         await self.db.flush()
+        # Phase 41 (M-2): deactivation closes the user's open WS
+        # sockets immediately (read-only frames stop at once, not at
+        # token expiry); reactivation clears the revocation mark so
+        # NEW sockets may register (closed ones stay closed). Done
+        # after flush, before the surrounding commit: if commit then
+        # fails, sockets were closed for a still-active user — the
+        # fail-closed direction; they reconnect and re-authenticate.
+        if is_active is False:
+            await ws_sessions.revoke_user(str(user.id))
+        elif is_active is True:
+            ws_sessions.clear_revocation(str(user.id))
         return user
 
     async def delete_user(self, user_id: str) -> None:
@@ -310,8 +322,11 @@ class UserService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="user has logged in before: deactivate instead of deleting",
             )
+        user_id = str(user.id)
         await self.db.delete(user)
         await self.db.flush()
+        # Phase 41 (M-2): a deleted principal's sockets close now.
+        await ws_sessions.revoke_user(user_id)
 
     # ── bulk observers ───────────────────────────────────────────────
 
@@ -405,6 +420,15 @@ class UserService:
         """
         if await self._get_tournament(tournament_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="tournament not found")
+        # Capture ids BEFORE the bulk update so their open WS sockets
+        # can be closed immediately (Phase 41 M-2 kill-switch).
+        id_rows = await self.db.execute(
+            select(User.id).where(
+                User.tournament_id == tournament_id,
+                User.is_active == True,  # noqa: E712
+            )
+        )
+        deactivated_ids = [str(r) for r in id_rows.scalars().all()]
         result = await self.db.execute(
             update(User)
             .where(User.tournament_id == tournament_id, User.is_active == True)  # noqa: E712
@@ -412,5 +436,6 @@ class UserService:
         )
         await self.db.flush()
         count = result.rowcount or 0
+        await ws_sessions.revoke_users(deactivated_ids)
         logger.info("tournament users deactivated: tournament_id=%s count=%d", tournament_id, count)
         return count

@@ -28,18 +28,6 @@ logger = structlog.get_logger("aegis.agents.safety")
 # ENUMS & DATA MODELS
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-class SafetyRule(str, Enum):
-    """Safety rules for broadcast"""
-    MIN_SCENE_TIME = "min_scene_time"           # Minimum time on a scene
-    MAX_SWITCHES_PER_MINUTE = "max_switches"    # Maximum switches per minute
-    NO_SWITCH_DURING_REPLAY = "no_switch_replay" # Don't switch during replay
-    CLUTCH_LOCK = "clutch_lock"                 # Lock on clutch until resolved
-    FIGHT_LOCK = "fight_lock"                   # Lock on fight for minimum time
-    COOLDOWN_PERIOD = "cooldown"               # Cooldown between same team
-    NO_RAPID_SWITCHING = "no_rapid_switching"   # Prevent flickering
-    REPLAY_SAFETY = "replay_safety"             # Don't interrupt replay
-    FINAL_CIRCLE_STABILITY = "final_circle"     # Stable coverage in final circle
-
 class SafetyViolation(str, Enum):
     """Types of safety violations"""
     SCENE_TOO_SHORT = "scene_too_short"

@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.trained_registration")
 
@@ -117,7 +118,7 @@ def resolve_yolo_registration() -> Dict[str, Any]:
             "registered": False,
             "service": None,
             "model_path": path,
-            "reason": f"YOLOService construction failed: {exc}",
+            "reason": f"YOLOService construction failed: {scrub_db_error_text(exc)}",
         }
     logger.info("yolo_service_registered_trained", model_path=path)
     return {

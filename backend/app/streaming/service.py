@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import destinations
 from .destinations import build_destination_urls, key_present
+from ..db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.streaming")
 
@@ -213,8 +214,8 @@ class StreamService:
             except Exception as exc:  # noqa: BLE001 — convert to clean FAILED state
                 self._cleanup_processes()
                 self._state = StreamState.FAILED
-                self._last_error = str(exc)
-                logger.error("Stream failed to start: %s", exc)
+                self._last_error = scrub_db_error_text(exc)
+                logger.error("Stream failed to start: %s", self._last_error)
                 raise
 
             self._started_at = datetime.now(timezone.utc)
@@ -317,7 +318,10 @@ class StreamService:
                     {"kind": "game", "input_args": ["-f", fmt, "-i", device]}
                 )
         except Exception as exc:  # audio is optional: never break the stream
-            logger.warning("audio input resolution failed; streaming video-only", error=str(exc))
+            logger.warning(
+                "audio input resolution failed; streaming video-only: %s",
+                scrub_db_error_text(exc),
+            )
             return [], 1.0
         return inputs, game_volume
 
@@ -468,8 +472,8 @@ class StreamService:
                 self._launch_pipeline(resolved)
             except Exception as exc:  # noqa: BLE001
                 self._state = StreamState.FAILED
-                self._last_error = f"Stream restart failed: {exc}"
-                logger.error("Stream FAILED on restart: %s", exc)
+                self._last_error = f"Stream restart failed: {scrub_db_error_text(exc)}"
+                logger.error("Stream FAILED on restart: %s", self._last_error)
 
     # ------------------------------------------------------------------ #
     # teardown (zombie-proof)

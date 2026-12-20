@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from collections import deque
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.broadcast.obs")
 
@@ -160,7 +161,7 @@ class OBSClient:
             self.state = ConnectionState.ERROR
             return False
         except Exception as e:
-            self._log.error(f"Failed to connect to OBS: {e}")
+            self._log.error(f"Failed to connect to OBS: {scrub_db_error_text(e)}")
             self.state = ConnectionState.ERROR
             return False
     
@@ -265,7 +266,7 @@ class OBSClient:
                           f"streaming={self.streaming}, recording={self.recording}")
             
         except Exception as e:
-            self._log.error(f"State sync failed: {e}")
+            self._log.error(f"State sync failed: {scrub_db_error_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # COMMAND EXECUTION
@@ -353,7 +354,7 @@ class OBSClient:
             self._commands_failed += 1
             return OBSResponse(
                 success=False,
-                error=str(e),
+                error=scrub_db_error_text(e),
                 request_id=request_id,
             )
     
@@ -377,7 +378,7 @@ class OBSClient:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Command queue error: {e}")
+                self._log.error(f"Command queue error: {scrub_db_error_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # HIGH-LEVEL COMMANDS
@@ -476,7 +477,7 @@ class OBSClient:
                 else:
                     handler(event_payload)
             except Exception as e:
-                self._log.error(f"Event handler error ({event_type}): {e}")
+                self._log.error(f"Event handler error ({event_type}): {scrub_db_error_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # HEARTBEAT

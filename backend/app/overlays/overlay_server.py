@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.overlays.server")
 
@@ -131,7 +132,7 @@ class OverlayServer:
         except ImportError:
             self._log.error("websockets package not installed")
         except Exception as e:
-            self._log.error(f"Failed to start overlay server: {e}")
+            self._log.error(f"Failed to start overlay server: {scrub_db_error_text(e)}")
     
     async def stop(self) -> None:
         """Stop the overlay server"""
@@ -192,7 +193,7 @@ class OverlayServer:
                 client.last_activity = time.time()
                 
         except Exception as e:
-            self._log.error(f"Connection error ({client_id}): {e}")
+            self._log.error(f"Connection error ({client_id}): {scrub_db_error_text(e)}")
         finally:
             await self._handle_disconnect(client)
     
@@ -263,7 +264,7 @@ class OverlayServer:
         except json.JSONDecodeError:
             self._log.warning(f"Invalid JSON from {client.client_id}")
         except Exception as e:
-            self._log.error(f"Message handling error: {e}")
+            self._log.error(f"Message handling error: {scrub_db_error_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # MESSAGING
@@ -278,7 +279,7 @@ class OverlayServer:
                 client.messages_sent += 1
                 self._total_messages += 1
         except Exception as e:
-            self._log.error(f"Failed to send to {client.client_id}: {e}")
+            self._log.error(f"Failed to send to {client.client_id}: {scrub_db_error_text(e)}")
     
     async def broadcast_to_type(
         self,

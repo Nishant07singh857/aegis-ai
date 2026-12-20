@@ -54,6 +54,7 @@ from typing import Any, Callable, Dict, List, Optional
 import structlog
 
 from .shadow import ShadowReconciler, classify_write
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.director_learning.journal")
 
@@ -105,7 +106,7 @@ def notify_decision(entry: Dict[str, Any]) -> None:
         try:
             fn(entry)
         except Exception as exc:  # a broken sink must not break directing
-            logger.warning("decision_sink_failed", error=str(exc)[:200])
+            logger.warning("decision_sink_failed", error=scrub_db_error_text(exc)[:200])
 
 
 def notify_fate(fate: Dict[str, Any]) -> None:
@@ -114,7 +115,7 @@ def notify_fate(fate: Dict[str, Any]) -> None:
         try:
             fn(fate)
         except Exception as exc:
-            logger.warning("fate_sink_failed", error=str(exc)[:200])
+            logger.warning("fate_sink_failed", error=scrub_db_error_text(exc)[:200])
 
 
 # ── helpers ──────────────────────────────────────────────────────
@@ -212,7 +213,7 @@ class DecisionJournal:
             return decision_id
         except Exception as exc:  # pragma: no cover - defensive
             self.stats["decisions_dropped"] += 1
-            logger.warning("journal_on_decision_failed", error=str(exc)[:200])
+            logger.warning("journal_on_decision_failed", error=scrub_db_error_text(exc)[:200])
             return None
 
     def on_fate(self, fate: Dict[str, Any]) -> None:
@@ -240,7 +241,7 @@ class DecisionJournal:
                 self._watches.pop(sid, None)
         except Exception as exc:  # pragma: no cover - defensive
             self.stats["fates_dropped"] += 1
-            logger.warning("journal_on_fate_failed", error=str(exc)[:200])
+            logger.warning("journal_on_fate_failed", error=scrub_db_error_text(exc)[:200])
 
     def on_write(self, event: Dict[str, Any]) -> None:
         """Output-write sink (DirectorService write path).
@@ -269,7 +270,7 @@ class DecisionJournal:
             if divergence is not None:
                 self._schedule(lambda: self._persist_divergence(divergence))
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("journal_on_write_failed", error=str(exc)[:200])
+            logger.warning("journal_on_write_failed", error=scrub_db_error_text(exc)[:200])
 
     # ── modified-fate watches ────────────────────────────────────
 
@@ -416,7 +417,7 @@ class DecisionJournal:
             self.stats["decisions_persisted"] += 1
         except Exception as exc:
             self.stats["decisions_dropped"] += 1
-            logger.warning("journal_decision_drop", error=str(exc)[:200])
+            logger.warning("journal_decision_drop", error=scrub_db_error_text(exc)[:200])
 
     async def _persist_fate(
         self,
@@ -446,7 +447,7 @@ class DecisionJournal:
             self.stats["fates_persisted"] += 1
         except Exception as exc:
             self.stats["fates_dropped"] += 1
-            logger.warning("journal_fate_drop", error=str(exc)[:200])
+            logger.warning("journal_fate_drop", error=scrub_db_error_text(exc)[:200])
 
     async def _persist_divergence(self, divergence: Dict[str, Any]) -> None:
         from .models import DirectorShadowDivergence
@@ -469,7 +470,7 @@ class DecisionJournal:
             self.stats["divergences_persisted"] += 1
         except Exception as exc:
             self.stats["divergences_dropped"] += 1
-            logger.warning("journal_divergence_drop", error=str(exc)[:200])
+            logger.warning("journal_divergence_drop", error=scrub_db_error_text(exc)[:200])
 
     # ── scheduling / lifecycle ───────────────────────────────────
 
@@ -506,7 +507,7 @@ class DecisionJournal:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("journal_reconcile_failed", error=str(exc)[:200])
+                logger.warning("journal_reconcile_failed", error=scrub_db_error_text(exc)[:200])
 
     def start(self) -> None:
         """Start the periodic reconciler (idempotent; needs a loop)."""
@@ -613,7 +614,7 @@ def build_director_learning(
         journal.knob_provider = provider  # type: ignore[attr-defined]
         journal.learning_engine = engine  # type: ignore[attr-defined]
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("learning_engine_build_failed", error=str(exc)[:200])
+        logger.warning("learning_engine_build_failed", error=scrub_db_error_text(exc)[:200])
         journal.knob_provider = None  # type: ignore[attr-defined]
         journal.learning_engine = None  # type: ignore[attr-defined]
     journal.start()

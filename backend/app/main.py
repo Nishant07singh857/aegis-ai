@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import random
+import secrets
 import time
 import uuid
 import structlog
@@ -19,14 +20,22 @@ from sqlalchemy import func, or_, select
 from app.config import settings
 from app.core.event_bus import EventBus, EventPriority
 from app.core.security import VALID_ROLES, security_manager
+from app.api import ws_sessions
 from app.api.deps import (
     BROADCAST_CONTROL_ROLES,
+    OPERATOR_USER_ID,
     TokenPayload,
     authenticate_websocket,
+    is_operator_identity,
+    is_operator_principal,
+    operator_lockout_remaining,
+    operator_login_disabled,
     principal_role,
     require_admin,
+    reset_operator_lockout,
     revoke_api_key_persistent,
     seed_revoked_api_key_cache,
+    seeded_admin_username,
     verify_admin_login,
 )
 from app.api.v1.teams.demo_data import DEMO_TEAMS
@@ -100,7 +109,7 @@ from app.services.pip import pip_service
 from app.intelligence.director_ai import DirectorAIEngine, BroadcastEvent, EventPriority as DirPriority
 from app.intelligence.commentary_engine import get_commentary_engine
 from app.db.session import init_db
-from app.db.base import get_db_context, _scrubbed_exc_info
+from app.db.base import get_db_context, _scrubbed_traceback
 # Phase 35 (M-5) / Phase 36 (N-1): DB-error scrub — the DB-backed
 # boundaries in this module pass their exceptions through
 # app.db.error_scrub first, so a driver message embedding the
@@ -358,10 +367,50 @@ MATCH_STATE = {
 class ConnectionManager:
     def __init__(self):
         self.active_connections: List[WebSocket] = []
+        # Phase 41 (M-2): id(ws) -> principal user_id (None = anonymous).
+        # Manager-side copy because ws_sessions.revoke_users removes the
+        # registry entry when it closes sockets; broadcast must still
+        # know this socket belonged to a revoked principal so it never
+        # fans out to it (it may still sit in active_connections until
+        # the endpoint's receive loop notices the close).
+        self._principals: Dict[int, Optional[str]] = {}
+        # Phase 41 QA round 2: id(ws) of sockets whose JWT is an
+        # operator identity (settings operator OR seeded DB admin by
+        # username/email claim). Their user_id alone does not reveal
+        # that (DB admin uid is a DB id), and the kill-switch must
+        # close their sockets exactly like the operator's — while
+        # deactivation still tracks them by DB user_id above.
+        self._operator_identity_sockets: set = set()
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(
+        self,
+        websocket: WebSocket,
+        user_id: Optional[str] = None,
+        operator_identity: bool = False,
+    ) -> bool:
+        # Phase 41 (M-2): sockets carry their authenticated principal
+        # (None = anonymous public subscriber). A revoked/deactivated
+        # principal — or an operator identity while its kill-switch
+        # is on — is closed immediately and receives NO frames
+        # (fail closed).
         await websocket.accept()
+        if (user_id and ws_sessions.is_revoked(user_id)) or (
+            (operator_identity or user_id == OPERATOR_USER_ID)
+            and operator_login_disabled()
+        ):
+            try:
+                await asyncio.wait_for(
+                    websocket.close(code=ws_sessions.WS_CLOSE_REVOKED),
+                    timeout=2.0,
+                )
+            except Exception:
+                pass
+            return False
         self.active_connections.append(websocket)
+        self._principals[id(websocket)] = user_id
+        if operator_identity or user_id == OPERATOR_USER_ID:
+            self._operator_identity_sockets.add(id(websocket))
+        ws_sessions.register(websocket, user_id)
         # Send initial state
         await websocket.send_json({"type": "connected", "data": {"status": "ok"}})
         # Phase 13: the standings frame carries demo squads only in DEMO_MODE;
@@ -417,9 +466,24 @@ class ConnectionManager:
         if "training_models" in _demo_frames:
             await websocket.send_json(_demo_frames["training_models"])
 
+        return True
+
     def disconnect(self, websocket: WebSocket):
+        self._principals.pop(id(websocket), None)
+        self._operator_identity_sockets.discard(id(websocket))
+        ws_sessions.unregister(websocket)
         if websocket in self.active_connections:
             self.active_connections.remove(websocket)
+
+    async def _close_revoked(self, websocket: WebSocket):
+        self.disconnect(websocket)
+        try:
+            await asyncio.wait_for(
+                websocket.close(code=ws_sessions.WS_CLOSE_REVOKED),
+                timeout=2.0,
+            )
+        except Exception:
+            pass
 
     async def _send_one(self, websocket: WebSocket, message: dict):
         """Send to one client with a timeout; drop it on any failure.
@@ -440,9 +504,27 @@ class ConnectionManager:
         # run concurrently with a 2s per-client timeout; dead clients are
         # dropped while the rest always receive the message on time.
         # Signature unchanged — all existing call sites keep working.
-        conns = list(self.active_connections)
+        # Phase 41 (M-2): never fan out to a revoked/deactivated
+        # principal (or the operator under its kill-switch) — close
+        # those sockets instead. Deactivation normally closes them
+        # immediately via ws_sessions.revoke_users; this is the
+        # belt-and-braces check for reconnect races / flag flips.
+        conns, revoked = [], []
+        for ws in list(self.active_connections):
+            uid = self._principals.get(id(ws)) or ws_sessions.user_id_for(ws)
+            if (uid and ws_sessions.is_revoked(uid)) or (
+                (
+                    uid == OPERATOR_USER_ID
+                    or id(ws) in self._operator_identity_sockets
+                )
+                and operator_login_disabled()
+            ):
+                revoked.append(ws)
+            else:
+                conns.append(ws)
         await asyncio.gather(
             *(self._send_one(ws, message) for ws in conns),
+            *(self._close_revoked(ws) for ws in revoked),
             return_exceptions=True,
         )
 
@@ -670,9 +752,18 @@ async def handle_action(data: dict, user: Optional[TokenPayload] = None):
             "status": "lobby_open"
         }
         await manager.broadcast({"type": "scrim_state", "data": MATCH_STATE["scrim_state"]})
-        return await _action_ack(
-            "start_scrim", "success", lobby_id=lobby_id
-        )
+        # Phase 41 (M-4 residual): the ack itself must carry the unset
+        # flag + warning, not only the broadcast state — an ack-only
+        # consumer must not read plain "success" as "lobby ready".
+        # Status stays "success" (the scrim DID start; Phase 32
+        # kill-switch contract), the warning names what is missing.
+        ack_extra = {"lobby_id": lobby_id, "lobby_id_unset": lobby_id is None}
+        if lobby_id is None:
+            ack_extra["warning"] = (
+                "Scrim started with lobby UNSET (no lobby_id supplied); "
+                "no real lobby is implied."
+            )
+        return await _action_ack("start_scrim", "success", **ack_extra)
 
     elif action == "generate_recap":
         # The recap "render job" is a simulation over demo state — there
@@ -1226,9 +1317,10 @@ async def _seed_first_admin() -> None:
             ).first()
             if existing is not None:
                 return
-            base = "".join(
-                c for c in email.split("@")[0] if c.isalnum() or c in "-_"
-            )[:100] or "admin"
+            # Derivation lives in app.api.deps.seeded_admin_username so
+            # the operator identity gate replicates it exactly (the
+            # derived name is one of the seeded admin's login aliases).
+            base = seeded_admin_username(email) or "admin"
             username = base
             suffix = 2
             while (
@@ -1268,10 +1360,11 @@ async def _seed_first_admin() -> None:
 #: attempts while locked (fixed expiry, no indefinite lockout), and it
 #: clears on expiry, on a successful login, or when an admin resets the
 #: password (``UserService.patch_user`` already resets both fields).
-#: Applies to DB users only — the settings-only operator credential
-#: (ADMIN_USERNAME/ADMIN_PASSWORD) has no User row and no
-#: ``locked_until``; its brute-force mitigation remains the 5/min
-#: login rate limit.
+#: DB users lock via their ``locked_until`` column; Phase 41 (M-2)
+#: gives the settings-only operator credential the same 5/900s policy
+#: in-process (app.api.deps OPERATOR_LOCKOUT_*) plus a kill-switch
+#: (OPERATOR_LOGIN_DISABLED). The 5/min login rate limit still applies
+#: on top of both.
 LOCKOUT_THRESHOLD = 5
 LOCKOUT_DURATION_SECONDS = 900  # 15 minutes
 
@@ -1518,7 +1611,7 @@ async def lifespan(app: FastAPI):
             "failed); the live spine is DOWN — vision, LiveDirector, "
             "monitor and pilot will stay off. "
             f"({scrub_db_error_text(e, secrets=[settings.DATABASE_URL])})",
-            exc_info=_scrubbed_exc_info(e),
+            traceback_text=_scrubbed_traceback(e),
         )
 
     # Phase 10: replay buffer fills from the bus; feed adapter activates
@@ -2196,6 +2289,30 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
     the /ws/live control channel. Headless clients can alternatively use a
     static X-API-Key from ADMIN_API_KEYS.
     """
+    # Phase 41 (M-2): operator lockout / kill-switch short-circuit
+    # BEFORE any credential check and before the DB fallback, so a
+    # locked or disabled operator cannot be bypassed via the seeded
+    # DB admin (which shares ADMIN_PASSWORD). The gate covers the
+    # FULL normalized identity set {ADMIN_USERNAME, ADMIN_EMAIL,
+    # seeded derived username} (app.api.deps.is_operator_identity):
+    # DB auth matches email OR username with strip().lower(), so
+    # gating only ADMIN_USERNAME let the email/derived-username
+    # aliases (and case/whitespace variants of any of them) fall
+    # through to the DB account under lockout and kill-switch alike.
+    # Locked -> 429 + Retry-After (the lock does not extend on
+    # attempts while locked); kill-switch -> the generic 401. DB
+    # users outside the identity set are unaffected, as is normal
+    # operator/seeded-admin login when neither applies.
+    _lock_remaining = operator_lockout_remaining()
+    _is_operator_identity = is_operator_identity(form_data.username)
+    if _is_operator_identity and _lock_remaining > 0:
+        return JSONResponse(
+            {"error": "Operator login temporarily locked. Try again later."},
+            status_code=429,
+            headers={"Retry-After": str(_lock_remaining)},
+        )
+    if _is_operator_identity and operator_login_disabled():
+        return JSONResponse({"error": "Invalid credentials."}, status_code=401)
     # 1) Configured operator credential — unchanged Phase 1 behavior.
     if verify_admin_login(form_data.username, form_data.password):
         token = security_manager.create_access_token(
@@ -2204,6 +2321,7 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
             is_superuser=True,
             scopes=["admin"],
             role="admin",
+            email=settings.ADMIN_EMAIL,
         )
         return JSONResponse({"access_token": token, "token_type": "bearer"})
     # 2) DB-backed users with roles (Phase 6; extended Phase 16).
@@ -2214,6 +2332,14 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
         return JSONResponse({"error": "account deactivated."}, status_code=401)
     db_user = await _authenticate_db_user(form_data.username, form_data.password)
     if db_user is not None:
+        if _is_operator_identity or is_operator_identity(
+            getattr(db_user, "username", None)
+        ) or is_operator_identity(getattr(db_user, "email", None)):
+            # Seeded-admin alias login succeeded: clear failures banked
+            # against the operator counter by alias attempts (including
+            # this attempt's verify_admin_login miss), mirroring the
+            # settings-credential success reset.
+            reset_operator_lockout()
         role = (db_user.role or "viewer").strip().lower()
         if role not in VALID_ROLES:
             role = "viewer"
@@ -2227,6 +2353,11 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
             # logins keep working against a DB that predates migration 010).
             team_id=getattr(db_user, "team_id", None),
             tournament_id=getattr(db_user, "tournament_id", None),
+            # Phase 41 QA round 2: email claim so the operator
+            # kill-switch revokes seeded DB-admin JWTs by email
+            # identity too (username claim alone misses a seed-time
+            # collision-suffixed derived username).
+            email=getattr(db_user, "email", None),
         )
         return JSONResponse({"access_token": token, "token_type": "bearer"})
     if not settings.ADMIN_PASSWORD:
@@ -2239,6 +2370,73 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
 # ==========================================
 # WEBSOCKET ENDPOINTS
 # ==========================================
+async def _receive_text_or_revoked(
+    websocket: WebSocket, principal_id, operator_identity: bool = False
+) -> Optional[str]:
+    """receive_text that also wakes when the principal is revoked.
+
+    Phase 41 (M-2): deactivation closes the socket from the revoking
+    request, but the handler parked in receive_text must still exit
+    its loop (some transports never echo a disconnect after a
+    server-initiated close, which would wedge the handler task).
+    Polls at 0.5s only for authenticated principals; returns None
+    when revoked / operator kill-switch is on. WebSocketDisconnect
+    propagates as before.
+    """
+    if not principal_id:
+        return await websocket.receive_text()
+    while True:
+        if ws_sessions.is_revoked(principal_id) or (
+            (operator_identity or principal_id == OPERATOR_USER_ID)
+            and operator_login_disabled()
+        ):
+            return None
+        try:
+            return await asyncio.wait_for(websocket.receive_text(), timeout=0.5)
+        except asyncio.TimeoutError:
+            continue
+
+
+def _ws_principal(raw_credential):
+    """(principal user_id, is_operator_identity) for a WS socket.
+
+    Phase 41 QA round 2: the identity flag (username/email claim in
+    the operator identity set) travels alongside the user_id so the
+    kill-switch closes seeded DB-admin sockets too, while
+    deactivation keeps tracking the socket by its DB user_id.
+    """
+    if not raw_credential:
+        return None, False
+    payload = security_manager.decode_token(raw_credential)
+    if payload is None or not payload.user_id:
+        return None, False
+    return payload.user_id, is_operator_principal(payload)
+
+
+def _ws_principal_id(raw_credential) -> Optional[str]:
+    """Principal user_id to register a WS socket under (Phase 41 M-2).
+
+    Registration identity comes from the SIGNATURE-VERIFIED JWT only —
+    deliberately no DB hit at connect (a slow/unreachable DB must not
+    stall the public read-only subscription; control actions still
+    re-validate ``is_active`` in the DB per frame, and in-process
+    deactivation closes registered sockets via ws_sessions). A user
+    deactivated before this process started is not in the revocation
+    registry, so their socket registers and receives the same public
+    frames an anonymous subscriber gets — never control.
+    API-key sockets register as anonymous (None): static keys are
+    break-glass service auth, revoked via the key registry per action,
+    and must not be cut by the operator kill-switch. Invalid/absent
+    credentials are anonymous public subscribers (existing behaviour).
+    """
+    if not raw_credential:
+        return None
+    payload = security_manager.decode_token(raw_credential)
+    if payload is None or not payload.user_id:
+        return None
+    return payload.user_id
+
+
 @app.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket):
     # Control-channel auth: browsers can't set WS headers, so the client
@@ -2250,10 +2448,18 @@ async def websocket_live(websocket: WebSocket):
     # gets an "unauthorized" ack on their next action instead of keeping
     # broadcast control until JWT expiry.
     raw_token = websocket.query_params.get("token")
-    await manager.connect(websocket)
+    _principal_id, _operator_identity = _ws_principal(raw_token)
+    if not await manager.connect(
+        websocket, user_id=_principal_id, operator_identity=_operator_identity
+    ):
+        return  # revoked principal / operator kill-switch: closed
     try:
         while True:
-            data = await websocket.receive_text()
+            data = await _receive_text_or_revoked(
+                websocket, _principal_id, _operator_identity
+            )
+            if data is None:
+                break  # deactivated / kill-switch: socket closed
             if data == "ping":
                 await websocket.send_text("pong")
                 continue
@@ -2271,17 +2477,30 @@ async def websocket_live(websocket: WebSocket):
                     f"Failed to handle WS action: {scrub_db_error_text(e)}"
                 )
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
         
 @app.websocket("/ws/monitor")
 async def websocket_monitor(websocket: WebSocket):
-    await manager.connect(websocket)
+    raw_token = websocket.query_params.get("token")
+    _principal_id, _operator_identity = _ws_principal(raw_token)
+    if not await manager.connect(
+        websocket, user_id=_principal_id, operator_identity=_operator_identity
+    ):
+        return
     try:
         while True:
-            data = await websocket.receive_text()
+            data = await _receive_text_or_revoked(
+                websocket, _principal_id, _operator_identity
+            )
+            if data is None:
+                break  # deactivated / kill-switch: socket closed
             if data == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(websocket)
 
 # ==========================================
@@ -2306,7 +2525,10 @@ async def get_mvp():
     # and the kills-derived damage estimate were deleted. The demo
     # dataset carries only team kills, so per-player damage / revives /
     # survival / headshots / clutches are unknown: damage is reported
-    # as null (never estimated) and the missing stats contribute 0 to
+    # as null (never estimated), per-player kills are an even split of
+    # the team total (labelled kills_source="even_split_estimate",
+    # never a measured per-player count), role is null (demo data
+    # carries no roles), and the missing stats contribute 0 to
     # the canonical score. The production MVP path is the persisted one:
     # MatchService.record_player_stats → GET
     # /api/v1/matches/{id}/player-stats (rating / mvp_score).
@@ -2322,8 +2544,9 @@ async def get_mvp():
                 "id": f"{team['id']}_{player}",
                 "name": player,
                 "team": team["name"],
-                "role": "Assaulter",
+                "role": None,
                 "kills": per_player_kills,
+                "kills_source": "even_split_estimate",
                 "damage": None,
                 "mvp_score": compute_mvp_score(
                     kills=per_player_kills,

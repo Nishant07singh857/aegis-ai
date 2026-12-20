@@ -371,7 +371,7 @@ class BaseAgent(ABC):
         try:
             await self.cleanup()
         except Exception as e:
-            self._log.error(f"Cleanup error: {e}")
+            self._log.error(f"Cleanup error: {_scrub_error_text(e)}")
         
         self.state = AgentState.STOPPED
         self._log.info("Agent stopped")
@@ -519,7 +519,7 @@ class BaseAgent(ABC):
             except asyncio.QueueEmpty:
                 break
             except Exception as e:
-                self._log.error(f"Event processing error: {e}")
+                self._log.error(f"Event processing error: {_scrub_error_text(e)}")
                 self.metrics.events_dropped += 1
     
     async def _health_check_loop(self) -> None:
@@ -545,7 +545,7 @@ class BaseAgent(ABC):
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Health check error: {e}")
+                self._log.error(f"Health check error: {_scrub_error_text(e)}")
     
     async def _heartbeat_loop(self) -> None:
         """Send periodic heartbeats"""
@@ -559,7 +559,7 @@ class BaseAgent(ABC):
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Heartbeat error: {e}")
+                self._log.error(f"Heartbeat error: {_scrub_error_text(e)}")
     
     async def _message_processing_loop(self) -> None:
         """Process inter-agent messages"""
@@ -578,7 +578,7 @@ class BaseAgent(ABC):
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Message processing error: {e}")
+                self._log.error(f"Message processing error: {_scrub_error_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # EVENT MANAGEMENT

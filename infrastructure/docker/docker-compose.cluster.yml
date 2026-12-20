@@ -46,6 +46,8 @@ services:
       - ../../backend/app:/app/app
       - ../../backend/alembic:/app/alembic
       - ../../backend/alembic.ini:/app/alembic.ini
+      # Trained ONNX model(s), read-only — same wiring as the base stack.
+      - ../../backend/models:/app/models:ro
     ports:
       - "8001:8000"
     env_file:
@@ -57,6 +59,9 @@ services:
       DATABASE_URL: postgresql+asyncpg://aegis:aegis123@postgres:5432/aegis
       REDIS_URL: redis://redis:6379/0
       NODE_ID: backend-api-2
+      # Container-side model path; missing file -> logged heuristic fallback.
+      VISION_MODEL_PATH: ${VISION_MODEL_PATH:-/app/models/best.onnx}
+      AEGIS_MODEL_DIR: /app/models
       NODE_ROLES: api
     depends_on:
       postgres:
@@ -75,6 +80,8 @@ services:
       - ../../backend/app:/app/app
       - ../../backend/alembic:/app/alembic
       - ../../backend/alembic.ini:/app/alembic.ini
+      # Trained ONNX model(s), read-only — same wiring as the base stack.
+      - ../../backend/models:/app/models:ro
     ports:
       - "8002:8000"
     env_file:
@@ -86,6 +93,9 @@ services:
       DATABASE_URL: postgresql+asyncpg://aegis:aegis123@postgres:5432/aegis
       REDIS_URL: redis://redis:6379/0
       NODE_ID: backend-streamer
+      # Container-side model path; missing file -> logged heuristic fallback.
+      VISION_MODEL_PATH: ${VISION_MODEL_PATH:-/app/models/best.onnx}
+      AEGIS_MODEL_DIR: /app/models
       # Streamer node: runs the streaming control API + its cluster heartbeat.
       # Pair with the automated streamer container (docker-compose.streaming.yml)
       # on a host with encoding CPU — see docs/STREAMING.md.

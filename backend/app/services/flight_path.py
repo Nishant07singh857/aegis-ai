@@ -487,7 +487,3 @@ async def fetch_drop_rows(
 
 #: Process-wide singleton (wired in app/main.py lifespan).
 flight_path_service = FlightPathService()
-
-
-def get_flight_path_service() -> FlightPathService:
-    return flight_path_service

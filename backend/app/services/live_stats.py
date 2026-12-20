@@ -58,6 +58,18 @@ Spectator-only inputs; nothing fabricated:
   from the stats with a counted, logged reason and accumulate only
   in the separate ``headshots_unverified`` live counter, which is
   never flushed to the DB and never feeds standings/MVP.
+* **Simulator/demo events are dropped (Phase 41, L-6).** The match
+  simulator publishes kill/knock events with bus
+  ``source="simulator"`` and no ``match_id`` in the payload, so the
+  ``_current_match_id`` fallback would credit them to an open REAL
+  match in a hybrid DEMO_MODE + real-feed setup. Any event whose bus
+  source or payload ``source`` names the simulator/demo (including
+  the feed-adapter ``feed_adapter:simulator`` stamp) is dropped
+  before match resolution, with a counted, logged reason
+  (``non_live_source_dropped``) — simulator ``match_start`` /
+  ``match_end`` likewise never become/seal the real match. Real
+  spectator sources (vision killfeed, spotter/manual/observer) are
+  unaffected: this is a non-live denylist, not an allowlist.
 * **Placement** is computed ONLY when the stream truly determines it:
   at/after ``match_end``, when every known team but one has a
   ``team_wipe_event``. Otherwise placement stays ``None`` for every row,
@@ -101,6 +113,7 @@ import structlog
 from app.analytics.points_calculator import PointsCalculator
 from app.core.event_bus import EventRecord
 from app.services.feed_adapter.schemas import HEADSHOT_TRUSTED_SOURCES
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.live_stats")
 
@@ -127,6 +140,43 @@ _TYPE_NORMALISE = {
 }
 
 _UNKNOWN = {"", "unknown", "none"}
+
+#: Non-live provenance names (Phase 41, L-6): events from these
+#: sources are fabricated demo data and must never accumulate into a
+#: real match. Matched against BOTH the bus event source (the
+#: ``app/main.py`` simulator publishes ``source="simulator"`` with no
+#: payload source at all; feed-adapter ingest stamps
+#: ``"feed_adapter:simulator"``) and the payload ``source`` (the
+#: feed-adapter kill/knock payload carries ``"simulator"``; demo
+#: frames carry ``"demo"``).
+NON_LIVE_SOURCES = frozenset({"simulator", "demo"})
+
+
+def _non_live_source(event: Any, data: Dict[str, Any]) -> Optional[str]:
+    """The simulator/demo provenance of an event, or None if live.
+
+    Normalises case/whitespace and the feed-adapter prefix
+    (``feed_adapter:<adapter_id>``) before matching, so every real
+    simulator publisher shape is caught while real spectator sources
+    (``vision_killfeed``, ``feed_adapter:vision``, ``spotter`` …)
+    pass through untouched.
+    """
+    for raw in (getattr(event, "source", None), data.get("source")):
+        if raw is None:
+            continue
+        text = str(raw).strip().lower()
+        # Phase 41 (3F): strip after EACH prefix and loop, so
+        # "feed_adapter: simulator" (space) and a double-stamped
+        # "feed_adapter:feed_adapter:simulator" cannot bypass the
+        # denylist. Bounded iterations: a pathological stamp chain
+        # just fails to match and is treated as live-shaped text.
+        for _ in range(4):
+            if not text.startswith("feed_adapter:"):
+                break
+            text = text[len("feed_adapter:"):].strip()
+        if text in NON_LIVE_SOURCES:
+            return text
+    return None
 
 
 def _clean(value: Any) -> Optional[str]:
@@ -357,7 +407,7 @@ class MatchServiceLiveFlusher:
                 return FLUSH_WRITTEN
         except Exception as exc:  # persistence must never break the bus
             self._log.warning(
-                "live_flush_failed", match_id=match_id, error=str(exc)[:300]
+                "live_flush_failed", match_id=match_id, error=scrub_db_error_text(exc)[:300]
             )
             return FLUSH_FAILED
 
@@ -384,6 +434,11 @@ class LiveStatsStats:
     #: Phase 32: knock events that arrived WITHOUT trusted provenance
     #: (hint-labelled, never confirmed). Counted, never hidden.
     knocks_unverified: int = 0
+    #: Phase 41 (L-6): simulator/demo events dropped before match
+    #: resolution so fabricated kills can never leak into an open
+    #: real match via the _current_match_id fallback. Counted,
+    #: never silently lost.
+    non_live_source_dropped: int = 0
     by_type: Dict[str, int] = field(default_factory=dict)
 
 
@@ -472,6 +527,28 @@ class LiveStatsService:
         event_type = _TYPE_NORMALISE.get(event_type, event_type)
         self.stats.received += 1
         self.stats.by_type[event_type] = self.stats.by_type.get(event_type, 0) + 1
+        # Phase 41 (L-6): simulator/demo events are dropped BEFORE
+        # match resolution — the _current_match_id fallback below
+        # would otherwise credit fabricated kills to an open real
+        # match (hybrid DEMO_MODE + real feed), and a simulator
+        # match_start/match_end would become/seal it. Counted and
+        # logged, mirroring the headshot-drop honesty pattern; the
+        # event id is not recorded, so a later real event reusing it
+        # still counts.
+        non_live = _non_live_source(event, data)
+        if non_live is not None:
+            self.stats.non_live_source_dropped += 1
+            self._log.info(
+                "live_stats_non_live_source_dropped",
+                event_type=event_type,
+                source=non_live,
+                current_match_id=self._current_match_id,
+                reason=(
+                    "simulator/demo events never accumulate into a "
+                    "real match (Phase 41 L-6)"
+                ),
+            )
+            return
         try:
             match_id = (
                 getattr(event, "match_id", None)
@@ -518,7 +595,7 @@ class LiveStatsService:
             self._log.error(
                 "live_stats_handler_error",
                 event_type=event_type,
-                error=str(exc)[:300],
+                error=scrub_db_error_text(exc)[:300],
             )
 
     def _handlers(self) -> Dict[str, Any]:
@@ -740,7 +817,7 @@ class LiveStatsService:
             self._calculator_configured = True
         except Exception as exc:  # pragma: no cover - defensive
             self._log.warning(
-                "live_stats_calculator_configure_failed", error=str(exc)[:200]
+                "live_stats_calculator_configure_failed", error=scrub_db_error_text(exc)[:200]
             )
 
     # ── flushing ─────────────────────────────────────────────────
@@ -951,6 +1028,7 @@ class LiveStatsService:
                     self.stats.headshots_dropped_unverified
                 ),
                 "knocks_unverified": self.stats.knocks_unverified,
+                "non_live_source_dropped": self.stats.non_live_source_dropped,
                 "by_type": dict(self.stats.by_type),
             },
         }

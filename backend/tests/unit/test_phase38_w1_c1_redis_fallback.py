@@ -519,11 +519,22 @@ class TestStatusReflectsSpine:
             and node.value.value is True
         ]
         assert raw_sites == [], f"raw exc_info=True calls remain: {raw_sites}"
-        scrubbed_sites = [
+        # Phase 41 Batch 1: the 4 scrubbed sites no longer pass
+        # exc_info at all (even a surrogate tuple hands the renderer
+        # the original frames, leaking frame locals via locals-
+        # printing renderers) — they log scrubbed traceback TEXT.
+        exc_info_sites = [
             node.lineno
             for node in ast.walk(tree)
             if isinstance(node, ast.keyword)
             and node.arg == "exc_info"
+        ]
+        assert exc_info_sites == [], exc_info_sites
+        scrubbed_sites = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.keyword)
+            and node.arg == "traceback_text"
         ]
         assert len(scrubbed_sites) == 4, scrubbed_sites
 

@@ -2,6 +2,7 @@ import cv2
 import subprocess
 import structlog
 from pathlib import Path
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.training.collector")
 
@@ -49,7 +50,7 @@ class YouTubeDataCollector:
             logger.info("Download complete", path=str(output_path))
             return str(output_path)
         except subprocess.CalledProcessError as e:
-            logger.error("Download failed", error=str(e))
+            logger.error("Download failed", error=scrub_db_error_text(e))
             raise
 
     def extract_audio(self, video_path: str, video_id: str) -> str:

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from collections import deque
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.feed_health")
 
@@ -185,7 +186,7 @@ class FeedHealthMonitor:
         """Record a feed error"""
         if source_id in self.feeds:
             health = self.feeds[source_id]
-            health.last_error = error
+            health.last_error = scrub_db_error_text(error)[:300]
             health.last_error_time = time.time()
             health.reconnect_count += 1
     
@@ -399,6 +400,18 @@ class FeedHealthMonitor:
 # States are COMPUTED from recorded facts at read time (timestamps +
 # content signatures), so a feed that silently dies flips state on the
 # next status read without needing a watchdog write.
+#
+# Phase 41 (L-1): stale_frames / no_signal is no longer surfacing-only.
+# The scheduler throttles such a feed to a slow recheck cadence (see
+# ``should_throttle``) so a frozen feed stops consuming sampler cycles
+# — and stops feeding events to the director — while recovery is
+# still detected on the recheck. Scheduling throttle and stale-content
+# suppression are SEPARATE predicates: ``should_throttle`` exempts an
+# erroring feed (sample it every turn so the error/recovery surfaces),
+# but ``should_suppress_stale`` does not — a transient provider error
+# must never re-open emission from frozen pixels. Skipped turns and
+# suppressed probe samples are counted here (``frozen_skips`` /
+# ``frozen_suppressed_samples``), never silent.
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 class MonitorFeedState(str, Enum):
@@ -427,6 +440,19 @@ class MonitorFeedHealth:
     reader_errors: int = 0
     events_emitted: int = 0
     duplicates_suppressed: int = 0
+    # Phase 41 (L-1) frozen/no-signal throttling counters: scheduler
+    # turns skipped outright, and recheck probe samples that found
+    # the feed still frozen/silent and therefore ran no readers and
+    # emitted nothing.
+    frozen_skips: int = 0
+    frozen_suppressed_samples: int = 0
+    # Outcome of the most recent completed sample, so a throttled
+    # frozen feed (probes deliver the same frame, then the scheduler
+    # deliberately does not sample for a while) is not mislabelled
+    # no_signal merely because the last probe ages past the
+    # no-signal window between rechecks.
+    last_sample_had_frame: bool = False
+    first_sample_at: float = 0.0
     last_sample_at: float = 0.0
     last_frame_at: float = 0.0        # last time ANY frame was delivered
     last_fresh_at: float = 0.0        # last time frame CONTENT changed
@@ -486,6 +512,8 @@ class MultiFeedHealthTracker:
         if health is None:
             return
         health.samples += 1
+        if health.first_sample_at <= 0:
+            health.first_sample_at = now
         health.last_sample_at = now
 
     def record_frame(
@@ -498,6 +526,7 @@ class MultiFeedHealthTracker:
             return False
         health.frames_seen += 1
         health.last_frame_at = now
+        health.last_sample_had_frame = True
         fresh = signature != health.last_signature
         if fresh:
             health.last_signature = signature
@@ -509,6 +538,7 @@ class MultiFeedHealthTracker:
         if health is None:
             return
         health.no_frame_samples += 1
+        health.last_sample_had_frame = False
         # A no-frame sample that completes without raising is still a
         # completed sample: it clears a previous transient error state
         # (the feed then reports no_signal, which is the honest state).
@@ -533,7 +563,7 @@ class MultiFeedHealthTracker:
         health.errors += 1
         health.consecutive_errors += 1
         health.last_error_at = now
-        health.last_error = str(error)[:300]
+        health.last_error = scrub_db_error_text(error)[:300]
 
     def record_reader_error(self, source_id: str, error: str, now: float) -> None:
         """A single reader failed inside an otherwise completed sample
@@ -544,7 +574,7 @@ class MultiFeedHealthTracker:
             return
         health.reader_errors += 1
         health.last_error_at = now
-        health.last_error = str(error)[:300]
+        health.last_error = scrub_db_error_text(error)[:300]
 
     def record_events(self, source_id: str, emitted: int, suppressed: int = 0) -> None:
         health = self.feeds.get(source_id)
@@ -552,6 +582,20 @@ class MultiFeedHealthTracker:
             return
         health.events_emitted += int(emitted)
         health.duplicates_suppressed += int(suppressed)
+
+    def record_frozen_skip(self, source_id: str) -> None:
+        """Phase 41 (L-1): one scheduler turn skipped because the
+        feed is stale_frames/no_signal and its recheck is not due."""
+        health = self.feeds.get(source_id)
+        if health is not None:
+            health.frozen_skips += 1
+
+    def record_frozen_suppressed(self, source_id: str) -> None:
+        """Phase 41 (L-1): a recheck probe sample found the feed
+        still frozen/silent, so no readers ran and nothing emitted."""
+        health = self.feeds.get(source_id)
+        if health is not None:
+            health.frozen_suppressed_samples += 1
 
     # ── state derivation ─────────────────────────────────────────
 
@@ -569,15 +613,106 @@ class MultiFeedHealthTracker:
             and health.last_error_at > 0
         ):
             return MonitorFeedState.ERROR
-        # Never delivered a frame, or silent for too long.
+        # Never delivered a frame.
         if health.last_frame_at <= 0:
             return MonitorFeedState.NO_SIGNAL
+        # Frames arrive but the content is frozen. Phase 41 (L-1):
+        # a throttled feed's last probe may age past the no-signal
+        # window before its next recheck (probe interval can exceed
+        # it at large fleet sizes) — while the last probe DID
+        # deliver the frozen frame and probes are recent, the honest
+        # label stays stale_frames, not no_signal. The recency bound
+        # keeps a feed nobody is sampling any more from claiming
+        # stale forever; past it, silence is silence.
+        if health.last_fresh_at > 0 and now - health.last_fresh_at > self.stale_after_s:
+            if now - health.last_frame_at <= self.no_signal_after_s:
+                return MonitorFeedState.STALE_FRAMES
+            if (
+                health.last_sample_had_frame
+                and health.frozen_suppressed_samples > 0
+                and now - health.last_sample_at
+                <= 4.0 * max(self.stale_after_s, self.no_signal_after_s)
+            ):
+                return MonitorFeedState.STALE_FRAMES
         if now - health.last_frame_at > self.no_signal_after_s:
             return MonitorFeedState.NO_SIGNAL
-        # Frames arrive but the content is frozen.
-        if health.last_fresh_at > 0 and now - health.last_fresh_at > self.stale_after_s:
-            return MonitorFeedState.STALE_FRAMES
         return MonitorFeedState.OK
+
+    def _is_frozen_or_silent(
+        self, health: MonitorFeedHealth, now: float
+    ) -> bool:
+        """Frozen/silent from the recorded facts alone (no error or
+        running-flag input). Two guards keep a feed from counting as
+        frozen/silent before it has had a fair chance: a
+        never-sampled feed never counts, and a feed that has never
+        delivered a frame gets ``no_signal_after_s`` from its FIRST
+        sample (device still connecting at boot) before it counts."""
+        if health.samples <= 0:
+            return False
+        if health.last_frame_at > 0:
+            if now - health.last_frame_at > self.no_signal_after_s:
+                return True
+            return (
+                health.last_fresh_at > 0
+                and now - health.last_fresh_at > self.stale_after_s
+            )
+        # Never delivered a frame: frozen/silent only once the feed
+        # has been silent for the full no-signal window since
+        # sampling began, not on the first empty sample.
+        return (
+            health.first_sample_at > 0
+            and now - health.first_sample_at >= self.no_signal_after_s
+        )
+
+    def should_suppress_stale(
+        self, source_id: str, now: Optional[float] = None
+    ) -> bool:
+        """Phase 41 (L-1) SUPPRESSION predicate: True when the feed's
+        content is stale/silent, so a sample that does not deliver
+        FRESH content must run no readers and emit nothing.
+
+        This is a safety invariant, deliberately separate from the
+        scheduling predicate ``should_throttle``: it applies
+        regardless of the feed's error state. A transient
+        frame-provider error on a frozen feed must not re-open
+        emission from the same frozen pixels on the next sample
+        (e.g. confirming a killfeed vote from a frozen screen).
+        Only a fresh frame (content signature change) lifts it.
+        """
+        health = self.feeds.get(source_id)
+        if health is None:
+            return False
+        now = time.time() if now is None else now
+        return self._is_frozen_or_silent(health, now)
+
+    def should_throttle(
+        self, source_id: str, now: Optional[float] = None
+    ) -> bool:
+        """Phase 41 (L-1) SCHEDULING predicate: True when this feed
+        is frozen/silent and the scheduler should sample it only at
+        the slow recheck cadence instead of every round-robin turn.
+
+        Derived from the recorded facts directly (not ``feed_state``)
+        so it does not depend on the running flag, which mirrors
+        service lifecycle rather than frame content. An erroring
+        feed is not throttled here — ``error`` is a distinct,
+        already-surfaced state and sampling it every turn surfaces
+        recovery promptly (L-1 scheduling scope is
+        stale_frames/no_signal only). That exemption is scheduling
+        ONLY: suppression of stale content is governed by
+        ``should_suppress_stale``, which has no error exemption.
+        """
+        health = self.feeds.get(source_id)
+        if health is None or health.samples <= 0:
+            return False
+        now = time.time() if now is None else now
+        if (
+            health.consecutive_errors > 0
+            and health.last_error_at >= health.last_success_at
+            and health.last_error_at > 0
+        ):
+            return False
+        return self._is_frozen_or_silent(health, now)
 
     def get_feed_health(
         self, source_id: str, now: Optional[float] = None
@@ -600,6 +735,9 @@ class MultiFeedHealthTracker:
             "reader_errors": health.reader_errors,
             "events_emitted": health.events_emitted,
             "duplicates_suppressed": health.duplicates_suppressed,
+            "frozen_skips": health.frozen_skips,
+            "frozen_suppressed_samples": health.frozen_suppressed_samples,
+            "throttled": self.should_throttle(source_id, now),
             "last_error": health.last_error or None,
             "last_sample_ago_s": (
                 round(now - health.last_sample_at, 2)

@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.director_learning.knobs")
 
@@ -205,10 +206,6 @@ def clamp_value(knob: str, value: float) -> float:
     return round(clamped, 4)
 
 
-def default_value(knob: str) -> float:
-    return ensure_adjustable(knob).default
-
-
 # ── the provider ──────────────────────────────────────────────────
 
 
@@ -284,7 +281,7 @@ class KnobProvider:
             self._applied_count = len(rows)
             self.refresh_count += 1
         except Exception as exc:  # failure-isolated: keep prior cache
-            logger.warning("knob_provider_refresh_failed", error=str(exc)[:200])
+            logger.warning("knob_provider_refresh_failed", error=scrub_db_error_text(exc)[:200])
 
     def prime_cache(
         self,

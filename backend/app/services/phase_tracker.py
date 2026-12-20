@@ -47,6 +47,7 @@ from typing import Any, Callable, Dict, List, Optional
 import structlog
 
 from app.vision.parachute import DropPhase, ParachutePhaseDetector
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.phase_tracker")
 
@@ -171,7 +172,7 @@ class PhaseTracker:
                 data = {}
             await self.handle_event(event_type, data)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("phase_tracker_record_error", error=str(exc)[:200])
+            logger.warning("phase_tracker_record_error", error=scrub_db_error_text(exc)[:200])
 
     async def handle_event(self, event_type: str, data: Dict[str, Any]) -> None:
         """Direct event intake (also used by tests without a bus)."""
@@ -332,7 +333,3 @@ class PhaseTracker:
 
 #: Process-wide singleton (wired in app/main.py lifespan).
 phase_tracker = PhaseTracker()
-
-
-def get_phase_tracker() -> PhaseTracker:
-    return phase_tracker

@@ -59,8 +59,13 @@ _MAX_TEXT_LEN = 100_000
 # --- Patterns (compiled once; order of application matters, see below) ---
 
 # DATABASE_URL=postgresql://... / REDIS_URL=... — whole value redacted.
+# Phase 41 (3F): every unbounded ``*`` before a required literal below
+# is BOUNDED. Unbounded, a long alphanumeric token (a base64 blob in a
+# driver message) made these patterns quadratic — measured 16k chars
+# = 7.6s, so the 100k input cap still allowed ~5 minutes of CPU in a
+# log path. Real keys/schemes are far shorter than these bounds.
 _URL_ASSIGNMENT_RE = re.compile(
-    r"(?P<key>[A-Za-z_][A-Za-z0-9_]*URL)\s*[:=]\s*['\"]?"
+    r"(?P<key>[A-Za-z_][A-Za-z0-9_]{0,63}URL)\s*[:=]\s*['\"]?"
     r"[^\s'\",;)\]]+",
     re.IGNORECASE,
 )
@@ -68,13 +73,23 @@ _URL_ASSIGNMENT_RE = re.compile(
 # scheme://userinfo@host — the userinfo (user and/or password) is
 # redacted; scheme, host, port, path and query survive.
 _URL_USERINFO_RE = re.compile(
-    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*)://[^/\s?#]+@"
+    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]{0,31})://[^/\s?#]+@"
 )
 
 # password=... / secret: '...' / db_password "..." — key (with any
 # prefix, e.g. DB_PASSWORD) plus separator, value redacted.
+# Phase 41 QA note: the start alternative MUST include a mid-token
+# start, not only a word boundary. Underscore is a word character, so
+# a credential key whose underscore prefix exceeds the 32-char bound
+# (VERY_LONG_..._PASSWORD=...) has no word boundary within reach of
+# the keyword and the value leaked verbatim. Starting mid-token
+# (previous char is a key character) lets the match begin inside the
+# prefix, within the bound of the keyword. Cost stays bounded: every
+# start position scans at most 32 prefix chars before the keyword
+# must match, so the pattern is O(32n), never quadratic.
 _CREDENTIAL_KV_RE = re.compile(
-    r"(?P<key>\b[A-Za-z0-9_.\-]*?(?:password|passwd|pwd|secret|token"
+    r"(?P<key>(?:\b|(?<=[A-Za-z0-9_.\-]))[A-Za-z0-9_.\-]{0,32}?"
+    r"(?:password|passwd|pwd|secret|token"
     r"|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|bearer))"
     r"\s*[:=]\s*['\"]?[^\s'\",;)\]]+",
     re.IGNORECASE,
@@ -82,7 +97,8 @@ _CREDENTIAL_KV_RE = re.compile(
 
 # password 'value' — space-separated quoted form (driver phrasing).
 _CREDENTIAL_QUOTED_RE = re.compile(
-    r"(?P<key>\b(?:password|passwd))\s+['\"][^'\"]+['\"]",
+    r"(?P<key>(?:\b|(?<=[A-Za-z0-9_.\-]))[A-Za-z0-9_.\-]{0,32}?"
+    r"(?:password|passwd))\s+['\"][^'\"]+['\"]",
     re.IGNORECASE,
 )
 

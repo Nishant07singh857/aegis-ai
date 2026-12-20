@@ -32,6 +32,7 @@ from .pov_selector import POVSelector, POVCandidate, FeedType, CameraMode as POV
 from .cinematic_controller import CinematicController, TransitionType
 from .safety_controller import SafetyController
 from .playbook_manager import PlaybookManager
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.observer_director")
 
@@ -628,7 +629,7 @@ class ObserverDirector(BaseAgent):
                 match_id=self.director_state.match_id,
             )
         except Exception as e:
-            self._log.warning(f"Failed to publish director.decision: {e}")
+            self._log.warning(f"Failed to publish director.decision: {scrub_db_error_text(e)}")
 
         if decision_type == DirectorDecision.SWITCH_FEED:
             await self._switch_feed(candidate, reason)

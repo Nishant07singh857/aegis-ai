@@ -29,6 +29,7 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.match_clock")
 
@@ -97,7 +98,7 @@ class MatchClock:
                 match_id = match_id or data.get("match_id")
             self.handle_event(event_type, match_id=match_id)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("match_clock_record_error", error=str(exc)[:200])
+            logger.warning("match_clock_record_error", error=scrub_db_error_text(exc)[:200])
 
     def handle_event(
         self, event_type: str, match_id: Optional[str] = None

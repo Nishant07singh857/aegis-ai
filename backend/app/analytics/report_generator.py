@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.analytics.reports")
 
@@ -214,7 +215,7 @@ class ReportGenerator:
                     else:
                         loop.create_task(coro)
             except Exception as exc:  # pragma: no cover - defensive
-                self._log.warning("insight_emit_failed", error=str(exc)[:200])
+                self._log.warning("insight_emit_failed", error=scrub_db_error_text(exc)[:200])
         
         # Turning points
         report.turning_points = self._identify_turning_points(key_events)

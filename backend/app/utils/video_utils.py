@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 import structlog
 import numpy as np
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.utils.video")
 
@@ -235,4 +236,4 @@ class VideoUtils:
             cap.release()
             
         except Exception as e:
-            logger.error(f"Stream reading failed: {e}")
+            logger.error(f"Stream reading failed: {scrub_db_error_text(e)}")

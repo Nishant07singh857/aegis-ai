@@ -84,6 +84,7 @@ from .roster import CachedRosterProvider
 from .rules import RULE_SPECTATED_DEAD, POVPilotRules, PilotConfig, PilotSignals
 from .state import match_name_to_roster
 from .types import POVPlayerStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.observer_pilot.service")
 
@@ -295,7 +296,11 @@ class ObserverPilotService:
     def _control_allows(self, slot_number: int) -> bool:
         control = self.control
         if control is None:
-            return True
+            # Phase 41 (L-2): no PilotControl wired means the
+            # kill-switch state is UNKNOWN — fail closed, exactly
+            # like behaviour_for(None). Approve/override must never
+            # tap on an unverifiable kill-switch.
+            return False
         allows = getattr(control, "allows", None)
         if callable(allows):
             try:
@@ -310,12 +315,13 @@ class ObserverPilotService:
     def set_kill_switch(self, enabled: bool) -> bool:
         """Flip the pilot kill-switch. Returns the resulting state.
 
-        With no PilotControl wired there is nothing to flip — returns
-        the current (unknown->treated as enabled) state unchanged and
-        the API surfaces that honestly."""
+        With no PilotControl wired there is nothing to flip — the
+        state stays unknown and fail-closed (Phase 41, L-2), so this
+        returns False (never "enabled") and the API surfaces
+        ``control_wired: false`` honestly."""
         control = self.control
         if control is None:
-            return True
+            return False
         set_enabled = getattr(control, "set_enabled", None)
         if callable(set_enabled):
             return bool(set_enabled(bool(enabled)))
@@ -331,8 +337,17 @@ class ObserverPilotService:
 
     @staticmethod
     def behaviour_for(mode: str, grabbed: bool, kill_enabled: Optional[bool]) -> str:
-        """The §6 mode-policy behaviour name for a mode/grab/kill state."""
-        if kill_enabled is False:
+        """The §6 mode-policy behaviour name for a mode/grab/kill state.
+
+        Phase 41 (L-2): ``kill_enabled is None`` (no PilotControl
+        wired — state unknown) is fail-CLOSED, same as OFF. Unknown
+        must never read as enabled and auto-execute/suggest taps.
+        Production wiring always constructs a PilotControl, so this
+        only bites the degraded executor-unavailable path, where
+        ``off_kill_switch`` + ``control_wired: false`` is the honest
+        surface.
+        """
+        if kill_enabled is not True:
             return "off_kill_switch"
         if mode == "manual" or (mode == "clone" and grabbed):
             return "shadow"
@@ -362,7 +377,7 @@ class ObserverPilotService:
                 )
                 self._subscribed = True
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("pilot_subscribe_failed", error=str(exc)[:200])
+                logger.warning("pilot_subscribe_failed", error=scrub_db_error_text(exc)[:200])
         try:
             self._task = asyncio.get_running_loop().create_task(
                 self._run(), name="aegis-observer-pilot"
@@ -390,7 +405,7 @@ class ObserverPilotService:
                 raise
             except Exception as exc:  # the loop itself never dies
                 self.stats["errors"] += 1
-                logger.warning("pilot_tick_failed", error=str(exc)[:200])
+                logger.warning("pilot_tick_failed", error=scrub_db_error_text(exc)[:200])
             try:
                 await asyncio.sleep(self.config.tick_s)
             except asyncio.CancelledError:
@@ -450,7 +465,7 @@ class ObserverPilotService:
                 self.stats["killfeed_dropped_unmatched"] += 1
         except Exception as exc:  # pragma: no cover - defensive
             self.stats["errors"] += 1
-            logger.warning("pilot_handle_record_failed", error=str(exc)[:200])
+            logger.warning("pilot_handle_record_failed", error=scrub_db_error_text(exc)[:200])
 
     def _event_ts(self, data: Dict[str, Any]) -> float:
         raw = data.get("timestamp")
@@ -610,7 +625,7 @@ class ObserverPilotService:
             except Exception as exc:  # one feed never blocks the others
                 self.stats["errors"] += 1
                 logger.warning(
-                    "pilot_feed_failed", slot=slot, error=str(exc)[:200]
+                    "pilot_feed_failed", slot=slot, error=scrub_db_error_text(exc)[:200]
                 )
 
     async def evaluate_feed(self, state: Any, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -1416,7 +1431,7 @@ def build_observer_pilot(
             spectated_reader=_spectated_reader(),
         )
     except Exception as exc:  # W3 unavailable: honest degrade
-        logger.warning("pilot_executor_unavailable", error=str(exc)[:200])
+        logger.warning("pilot_executor_unavailable", error=scrub_db_error_text(exc)[:200])
         executor = None
         control = None
 

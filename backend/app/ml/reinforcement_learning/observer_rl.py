@@ -80,34 +80,6 @@ class Experience:
     priority: float = 1.0
 
 
-class DQNNetwork(nn.Module):
-    """Deep Q-Network for observer decisions"""
-    
-    def __init__(self, state_size: int, action_size: int, hidden_size: int = 256):
-        super().__init__()
-        
-        self.network = nn.Sequential(
-            nn.Linear(state_size, hidden_size),
-            nn.ReLU(),
-            nn.LayerNorm(hidden_size),
-            nn.Dropout(0.1),
-            
-            nn.Linear(hidden_size, hidden_size),
-            nn.ReLU(),
-            nn.LayerNorm(hidden_size),
-            nn.Dropout(0.1),
-            
-            nn.Linear(hidden_size, hidden_size // 2),
-            nn.ReLU(),
-            nn.LayerNorm(hidden_size // 2),
-            
-            nn.Linear(hidden_size // 2, action_size),
-        )
-    
-    def forward(self, state: torch.Tensor) -> torch.Tensor:
-        return self.network(state)
-
-
 class DuelingDQN(nn.Module):
     """Dueling DQN with separate value and advantage streams"""
     

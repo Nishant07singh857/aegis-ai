@@ -12,6 +12,7 @@ from enum import Enum
 import structlog
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventRecord
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.language")
 
@@ -296,7 +297,7 @@ class LanguageManager(BaseAgent):
                 self._log.warning(
                     "AI provider layer unavailable; translation honestly "
                     "disabled (original text returned)",
-                    error=str(e),
+                    error=scrub_db_error_text(e),
                 )
                 self._llm_provider_failed = True
         return self._llm_provider
@@ -379,8 +380,8 @@ class LanguageManager(BaseAgent):
                 return _passthrough("provider returned empty text")
         except Exception as e:
             self._log.warning("Translation failed; returning original text",
-                              error=str(e))
-            return _passthrough(f"provider error: {e}")
+                              error=scrub_db_error_text(e))
+            return _passthrough(f"provider error: {scrub_db_error_text(e)}")
 
         # Cache only genuine translations.
         self.translation_cache[cache_key] = TranslationCache(

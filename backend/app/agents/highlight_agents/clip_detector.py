@@ -14,6 +14,7 @@ from collections import deque
 import structlog
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventPriority, EventRecord
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.clip_detector")
 
@@ -1275,7 +1276,7 @@ class ClipDetector(BaseAgent):
                             match_id=data.get("match_id") or self.config.match_id,
                         )
                     except Exception as e:
-                        self._log.warning(f"Failed to publish highlight.clip_ready: {e}")
+                        self._log.warning(f"Failed to publish highlight.clip_ready: {scrub_db_error_text(e)}")
                 return
 
             if event_type != "commentary.line":
@@ -1336,7 +1337,7 @@ class ClipDetector(BaseAgent):
                     match_id=match_id,
                 )
             except Exception as e:
-                self._log.warning(f"Failed to publish highlight.clip_ready: {e}")
+                self._log.warning(f"Failed to publish highlight.clip_ready: {scrub_db_error_text(e)}")
         except Exception:
             pass
 

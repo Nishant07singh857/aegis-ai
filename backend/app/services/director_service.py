@@ -230,12 +230,6 @@ def register_output_write_sink(fn: OutputWriteSink) -> None:
         _output_write_sinks.append(fn)
 
 
-def unregister_output_write_sink(fn: OutputWriteSink) -> None:
-    """Unregister a previously registered output-write sink."""
-    if fn in _output_write_sinks:
-        _output_write_sinks.remove(fn)
-
-
 def _notify_output_write(event: Dict[str, Any]) -> None:
     for fn in list(_output_write_sinks):
         try:

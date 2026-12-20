@@ -24,6 +24,7 @@ import time
 from typing import Any, Optional
 
 from .base import LLMProvider, ProviderUnavailableError
+from ..db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 log = logging.getLogger("aegis.ai.paid")
 
@@ -77,7 +78,7 @@ class OpenAIProvider(LLMProvider):
         except ImportError as e:
             raise ProviderUnavailableError(
                 "openai SDK not installed. Run: pip install openai"
-            ) from e
+            ) from scrubbed_exception(e)
         start = time.time()
         try:
             client = openai.OpenAI(api_key=self._api_key)
@@ -88,7 +89,10 @@ class OpenAIProvider(LLMProvider):
                 temperature=float(kwargs.get("temperature", 0.8)),
             )
         except Exception as e:
-            raise ProviderUnavailableError(f"OpenAI request failed: {e}") from e
+            raise ProviderUnavailableError(
+                f"OpenAI request failed: "
+                f"{scrub_db_error_text(e, secrets=[self._api_key])}"
+            ) from scrubbed_exception(e, secrets=[self._api_key])
         text = (resp.choices[0].message.content or "").strip()
         usage = getattr(resp, "usage", None)
         self._record(
@@ -138,7 +142,7 @@ class GeminiProvider(LLMProvider):
             raise ProviderUnavailableError(
                 "google-generativeai SDK not installed. "
                 "Run: pip install google-generativeai"
-            ) from e
+            ) from scrubbed_exception(e)
         start = time.time()
         try:
             genai.configure(api_key=self._api_key)
@@ -151,7 +155,10 @@ class GeminiProvider(LLMProvider):
                 },
             )
         except Exception as e:
-            raise ProviderUnavailableError(f"Gemini request failed: {e}") from e
+            raise ProviderUnavailableError(
+                f"Gemini request failed: "
+                f"{scrub_db_error_text(e, secrets=[self._api_key])}"
+            ) from scrubbed_exception(e, secrets=[self._api_key])
         text = (getattr(resp, "text", "") or "").strip()
         self._record(
             source=f"gemini:{self.model}",

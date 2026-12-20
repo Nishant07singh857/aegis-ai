@@ -47,6 +47,7 @@ from .attribution import SlotResolver, TeamAttribution, extract_slot_number
 from .derivations import DirectorDerivations, compute_team_shape
 from .story_flagger import StoryAutoFlagger
 from .zone_state import ZoneAnalyticsState
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision_intelligence")
 
@@ -1283,7 +1284,7 @@ class VisionIntelligenceService:
                                 except Exception as exc:
                                     logger.debug(
                                         "record_revive_failed",
-                                        error=str(exc)[:120],
+                                        error=scrub_db_error_text(exc)[:120],
                                     )
                     elif prev_s == "knocked" and cur_s == "dead":
                         # KNOCKED -> DEAD with no kill event naming
@@ -1447,7 +1448,7 @@ class VisionIntelligenceService:
                 await self._flag_sink(flag)
             except Exception as exc:
                 logger.error(
-                    "anti_cheat_flag_persist_failed", error=str(exc)[:200]
+                    "anti_cheat_flag_persist_failed", error=scrub_db_error_text(exc)[:200]
                 )
                 self.unsaved_flags.append(flag)
         else:

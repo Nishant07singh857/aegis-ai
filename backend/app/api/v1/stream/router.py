@@ -33,7 +33,6 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import get_current_user, require_operator
-from app.streaming.destinations import DestinationError
 
 from .schemas import StreamActionResponse, StreamStartRequest, StreamStatusResponse
 
@@ -56,26 +55,6 @@ _DEPRECATED_DETAIL = (
 def _gone() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_410_GONE, detail=_DEPRECATED_DETAIL
-    )
-
-
-def _stream_error_to_http(exc: Exception) -> HTTPException:
-    """Map service errors to HTTP without ever leaking key material."""
-    if isinstance(exc, DestinationError):
-        return HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        )
-    if isinstance(exc, ValueError):
-        return HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-        )
-    if isinstance(exc, RuntimeError):
-        return HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        )
-    return HTTPException(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        detail="Stream operation failed.",
     )
 
 

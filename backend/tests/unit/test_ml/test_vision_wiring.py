@@ -194,6 +194,36 @@ class TestRegistryKillfeed:
         assert reg.has_model() is False
         assert reg.get_detector("killfeed") is None
 
+    def test_corrupt_model_file_degrades_to_heuristic(self, monkeypatch, tmp_path):
+        # A corrupt/unreadable model must not raise through
+        # load_model()/get_detector() — it logs and returns the
+        # honest no-model signal so callers use the heuristic.
+        bad = tmp_path / "best.onnx"
+        bad.write_bytes(b"this is not an onnx protobuf" * 16)
+        monkeypatch.setenv("VISION_MODEL_PATH", str(bad))
+        reg = VisionModelRegistry()
+        assert reg.has_model() is True  # file exists...
+        assert reg.load_model() is False  # ...but cannot load
+        assert reg.is_loaded() is False
+        assert reg.get_detector("killfeed") is None
+        # Unchanged broken file is not re-parsed on every build.
+        assert reg.load_model() is False
+        assert reg.get_status()["mode"] == "heuristic"
+
+    def test_build_killfeed_detector_survives_corrupt_model(
+        self, monkeypatch, tmp_path
+    ):
+        # End of the chain: build_killfeed_detector() with a corrupt
+        # model on disk yields the plain heuristic, not an exception.
+        import app.ml.vision_wiring as wiring
+
+        bad = tmp_path / "best.onnx"
+        bad.write_bytes(b"\x00\x01garbage" * 64)
+        monkeypatch.setenv("VISION_MODEL_PATH", str(bad))
+        monkeypatch.setattr(wiring, "get_registry", lambda: VisionModelRegistry())
+        det = build_killfeed_detector()
+        assert type(det) is KillFeedDetector  # plain heuristic, no hybrid
+
     def test_get_detector_applies_rfdetr_config(self, monkeypatch, tmp_path):
         # The registry must hand the killfeed detector the rfdetr
         # single-class decode config. A fake file is enough for

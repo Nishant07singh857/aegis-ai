@@ -14,6 +14,16 @@
 # host take effect without rebuilding. The backend mount intentionally covers
 # only app/, alembic/ and alembic.ini — NOT all of /app — so the container's
 # own virtualenv at /app/.venv is not shadowed by the mount.
+#
+# Trained vision model: backend/models/ is bind-mounted READ-ONLY at
+# /app/models and VISION_MODEL_PATH defaults to /app/models/best.onnx, so
+# dropping the trained best.onnx into backend/models/ on the host is all it
+# takes for `make up` to run the trained killfeed detector. The 107 MB model
+# is deliberately NOT baked into the image. If the file is absent the
+# backend logs "no_trained_model" and runs the heuristic OCR fallback —
+# a supported configuration, not a crash (see docs/VISION_MODEL.md).
+# Override the container-side path with VISION_MODEL_PATH in the shell
+# environment (e.g. VISION_MODEL_PATH=/app/models/killfeed_v2.onnx).
 # =============================================================================
 
 name: aegis-dev
@@ -62,6 +72,8 @@ services:
       - ../../backend/app:/app/app
       - ../../backend/alembic:/app/alembic
       - ../../backend/alembic.ini:/app/alembic.ini
+      # Trained ONNX model(s), read-only — never baked into the image.
+      - ../../backend/models:/app/models:ro
     ports:
       - "8000:8000"
     env_file:
@@ -69,6 +81,10 @@ services:
     environment:
       # Explicit values win over env_file, wiring the backend to the
       # compose-provided services instead of localhost.
+      # Container-side model path (see header). Missing file → honest
+      # heuristic fallback, logged as "no_trained_model".
+      VISION_MODEL_PATH: ${VISION_MODEL_PATH:-/app/models/best.onnx}
+      AEGIS_MODEL_DIR: /app/models
       DATABASE_URL: postgresql+asyncpg://aegis:${POSTGRES_PASSWORD:-aegis_dev_only}@postgres:5432/aegis
       REDIS_URL: redis://redis:6379/0
     depends_on:
@@ -88,7 +104,14 @@ services:
     ports:
       - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # Browser-side API origin, used verbatim by frontend/lib/api.ts
+      # (WebSocket URLs derive from it). Default is fine on the host
+      # itself, but spotter/director/observer PHONES on the venue LAN
+      # resolve "localhost" to themselves and cannot connect — for a
+      # scrim set the server's LAN IP before `make up`, e.g.:
+      #   NEXT_PUBLIC_API_URL=http://192.168.1.50:8000 make up
+      # (Phase 41 Batch 5b, QA F-2.)
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     depends_on:
       - backend
 

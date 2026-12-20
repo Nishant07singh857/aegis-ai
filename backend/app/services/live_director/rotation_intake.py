@@ -73,6 +73,7 @@ import math
 from typing import Any, Callable, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.live_director.rotation_intake")
 
@@ -308,7 +309,7 @@ def build_rotation_bridge(live_director: Any) -> Callable:
                 )
         except Exception as exc:  # never break bus dispatch
             stats["errors"] += 1
-            logger.error("rotation_intake_error", error=str(exc)[:200])
+            logger.error("rotation_intake_error", error=scrub_db_error_text(exc)[:200])
 
     _bridge.stats = stats  # type: ignore[attr-defined]
     return _bridge

@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Callable, Dict, Optional, Sequence, Tuple
 import structlog
 
 from .types import FeedPOVState, PlayerPOV, POVPlayerStatus
+from ...db.error_scrub import scrub_db_error_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only; avoids an import cycle
     # (pov_reader imports observer_pilot.types for POVPlayerStatus).
@@ -118,7 +119,7 @@ class POVStateTracker:
         try:
             return self._roster_provider(self.slot_number)
         except Exception as exc:  # a broken provider = no roster, not a crash
-            self._log.warning("pov_roster_provider_failed", error=str(exc)[:200])
+            self._log.warning("pov_roster_provider_failed", error=scrub_db_error_text(exc)[:200])
             return None
 
     # -- main update ------------------------------------------------------

@@ -18,7 +18,7 @@ keeps its last real value and says so via timestamps where it has them.
 | Zone efficiency (0–100) | `analytics/zone_efficiency` from rotation/positioning observations | on demand (publisher endpoint) | `POST /api/v1/analytics/zone-efficiency`; `null` with reason when no observations |
 | Rotation speed | RotationAnalyzer path accumulation | per position sample | team analysis / dossiers |
 | Standings / points | PointsCalculator (configured) | per recorded match result; emits `leaderboard.update` | standings APIs + overlays (WS scoreboard channel) |
-| Win probability | prediction agents | 30 s tick | predictions API / overlays |
+| Win probability | `api/v1/predictions/service.py` (recomputes from real match state on every call; no backend scheduler) | on-demand compute; frontend polls the router every 30 s | predictions API / overlays |
 | Feed health score (0–100) | FeedHealthMonitor via FrameGrabber loop | per captured frame (score), drops counted per miss | `GET /api/v1/video/status` per slot |
 | Latency sync offset | LatencySyncTracker via FrameGrabber loop | per captured frame | `GET /api/v1/video/status` (`latency_sync`, per-slot `sync_offset_ms`) |
 | MVP score | canonical `mvp_calculator` via MatchService.record_player_stats | per recorded player-stat line | player-stats API (`mvp_score`/`rating`) |

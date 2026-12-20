@@ -349,6 +349,9 @@ class TestM4StartScrimNoInventedLobby:
         assert state["lobby_id"] is None
         assert state["lobby_id_unset"] is True
         assert ack["lobby_id"] is None
+        # Phase 41 (M-4 residual): ack itself flags unset + warns.
+        assert ack["lobby_id_unset"] is True
+        assert "UNSET" in ack["warning"]
         # No fabricated LOBBY-<digits> anywhere in the broadcast state.
         assert not LOBBY_FABRICATED_RE.search(str(_ws_manager.broadcasts))
 
@@ -364,6 +367,8 @@ class TestM4StartScrimNoInventedLobby:
         assert state["lobby_id"] == "BGMI-ROOM-7X2Q"
         assert state["lobby_id_unset"] is False
         assert ack["lobby_id"] == "BGMI-ROOM-7X2Q"
+        assert ack["lobby_id_unset"] is False
+        assert "warning" not in ack
 
     @pytest.mark.parametrize("junk", ["", "   ", 1234, ["LOBBY-1"], {"id": 1}])
     async def test_junk_lobby_id_is_unset_not_coerced(

@@ -24,6 +24,7 @@ from app.core.cache import cache_manager
 from app.db.models.team import Team
 from app.db.repositories.team_repository import TeamRepository
 from .schemas import TeamCreate, TeamPatch, TeamResponse, TeamUpdate
+from ....db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.teams")
 
@@ -65,7 +66,7 @@ async def _cache_get_teams(key: str) -> Tuple[bool, Any]:
         if payload is not None:
             return True, _deserialize_teams(payload)
     except Exception as exc:  # pragma: no cover - defensive
-        logger.debug(f"Teams Redis cache read failed: {exc}")
+        logger.debug(f"Teams Redis cache read failed: {scrub_db_error_text(exc)}")
     entry = _local_cache.get(key)
     if entry is not None:
         expires_at, value = entry
@@ -81,7 +82,7 @@ async def _cache_set_teams(key: str, value: Any) -> None:
     try:
         await cache_manager.set(key, _serialize_teams(value), ttl=_TEAMS_CACHE_TTL)
     except Exception as exc:  # pragma: no cover - defensive
-        logger.debug(f"Teams Redis cache write failed: {exc}")
+        logger.debug(f"Teams Redis cache write failed: {scrub_db_error_text(exc)}")
 
 
 def _invalidate_teams_cache() -> None:
@@ -123,7 +124,7 @@ def _db_response(team: Team) -> TeamResponse:
 
 
 def _db_unavailable(exc: Exception) -> HTTPException:
-    logger.warning(f"Database unavailable for teams write: {exc}")
+    logger.warning(f"Database unavailable for teams write: {scrub_db_error_text(exc)}")
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Database unavailable — team changes require a connected database.",
@@ -159,7 +160,7 @@ class TeamService:
         try:
             rows = await self.repo.get_all(skip=skip, limit=limit, order_by="name")
         except Exception as exc:  # DB down — first execute() surfaces here
-            logger.warning(f"DB read failed for teams list: {exc}")
+            logger.warning(f"DB read failed for teams list: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot list teams right now.",
@@ -181,7 +182,7 @@ class TeamService:
         try:
             row = await self.repo.get(team_id)
         except Exception as exc:
-            logger.warning(f"DB read failed for team {team_id}: {exc}")
+            logger.warning(f"DB read failed for team {team_id}: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot fetch team right now.",

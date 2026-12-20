@@ -38,6 +38,13 @@ class TokenPayload:
     # (non-tournament) accounts; team_id is set for observer accounts.
     team_id: Optional[str] = None
     tournament_id: Optional[str] = None
+    # Phase 41 (M-2, QA round 2): email claim, so the operator
+    # kill-switch can revoke DB-admin JWTs by email identity as well
+    # as by username (the seeded first admin's DB username is derived
+    # from ADMIN_EMAIL and may carry a collision suffix the username
+    # check alone would miss). Legacy tokens carry no email claim —
+    # decode_token() yields None and the username check still applies.
+    email: Optional[str] = None
 
 
 #: Roles recognised by the control plane — derived from
@@ -133,6 +140,7 @@ class SecurityManager:
         role: str = "viewer",
         team_id: Optional[str] = None,
         tournament_id: Optional[str] = None,
+        email: Optional[str] = None,
     ) -> str:
         """Create a JWT access token"""
         if role not in VALID_ROLES:
@@ -154,6 +162,7 @@ class SecurityManager:
             "role": role,
             "team_id": team_id,
             "tournament_id": tournament_id,
+            "email": email,
             "exp": expire,
             "iat": datetime.utcnow(),
             "type": "access",
@@ -167,40 +176,13 @@ class SecurityManager:
         
         return token
     
-    def create_refresh_token(
-        self,
-        user_id: str,
-        expires_delta: Optional[timedelta] = None,
-    ) -> str:
-        """Create a JWT refresh token"""
-        if expires_delta:
-            expire = datetime.utcnow() + expires_delta
-        else:
-            expire = datetime.utcnow() + timedelta(
-                days=settings.REFRESH_TOKEN_EXPIRE_DAYS
-            )
-        
-        payload = {
-            "sub": user_id,
-            "exp": expire,
-            "iat": datetime.utcnow(),
-            "type": "refresh",
-        }
-        
-        token = jwt.encode(
-            payload,
-            settings.SECRET_KEY.get_secret_value(),
-            algorithm=settings.JWT_ALGORITHM,
-        )
-        
-        return token
-    
     def decode_token(self, token: str) -> Optional[TokenPayload]:
         """Decode and validate a JWT token.
 
-        Only ``type == "access"`` tokens are accepted here — refresh tokens
-        (``create_refresh_token``) are rejected so they can never be used as
-        bearer credentials.
+        Only ``type == "access"`` tokens are accepted here — any other
+        token type (e.g. a refresh-type token; Phase 41 L-14 removed the
+        dead ``create_refresh_token`` mint — there is no refresh flow)
+        is rejected so it can never be used as a bearer credential.
         """
         try:
             payload = jwt.decode(
@@ -221,6 +203,7 @@ class SecurityManager:
                 role=_role_from_legacy_payload(payload),
                 team_id=payload.get("team_id"),
                 tournament_id=payload.get("tournament_id"),
+                email=payload.get("email"),
                 exp=datetime.fromtimestamp(payload.get("exp")),
             )
         except jwt.ExpiredSignatureError:
@@ -246,7 +229,7 @@ class SecurityManager:
     
     def verify_api_key(self, raw_key: str, stored_hash: str) -> bool:
         """Verify an API key against its stored hash"""
-        return self._hash_api_key(raw_key) == stored_hash
+        return secrets.compare_digest(self._hash_api_key(raw_key), stored_hash or "")
     
     def get_api_key_prefix(self, api_key: str) -> str:
         """Get the prefix of an API key for display"""

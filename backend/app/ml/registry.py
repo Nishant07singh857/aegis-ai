@@ -120,7 +120,9 @@ class VisionModelRegistry:
                 import onnxruntime  # noqa: F401
 
                 self._onnxruntime_available = True
-            except ImportError:
+            except Exception:
+                # ImportError, or a broken native install (OSError
+                # from the shared library) — either way unavailable.
                 self._onnxruntime_available = False
         return self._onnxruntime_available
 
@@ -146,8 +148,10 @@ class VisionModelRegistry:
         Load the ONNX model into a shared InferenceSession.
 
         Returns True on success, False (logged) when the path is
-        missing or onnxruntime is unavailable. Never raises for the
-        "no model" case — that is a normal, supported configuration.
+        missing, onnxruntime is unavailable, or the file cannot be
+        loaded (corrupt/unreadable/incompatible). Never raises for
+        any of those — heuristic fallback is a normal, supported
+        configuration.
         """
         model_path = Path(path).expanduser() if path else self.resolve_model_path()
         if model_path is None or not model_path.is_file():
@@ -163,22 +167,67 @@ class VisionModelRegistry:
         if not self.onnxruntime_available():
             logger.warning(
                 "onnxruntime_missing",
-                detail="install the backend 'ml' extra to use trained models",
+                detail=(
+                    "onnxruntime is not installed (it is named in the "
+                    "'ml' extra but never declared as a dependency — "
+                    "the Dockerfiles install a pinned wheel; on bare "
+                    "metal install onnxruntime directly) — vision "
+                    "stays 100% heuristic"
+                ),
             )
             return False
 
-        import onnxruntime as ort
+        # A corrupt / unreadable / incompatible model file must
+        # degrade to the heuristic fallback, never raise through
+        # get_detector()/build_killfeed_detector() and take vision
+        # down with it. The failure is memoised per (path, mtime,
+        # size) so a permanently broken file is not re-parsed (and
+        # re-logged) on every detector build; replacing the file
+        # changes the key and retries.
+        try:
+            stat = model_path.stat()
+            fail_key = (str(model_path), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            fail_key = (str(model_path), None, None)
+        if getattr(self, "_load_failed_key", None) == fail_key:
+            logger.debug(
+                "trained_model_load_previously_failed",
+                path=str(model_path),
+                detail="heuristic fallback (not retrying unchanged file)",
+            )
+            return False
+        try:
+            import onnxruntime as ort
 
-        self._session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"]
-        )
+            session = ort.InferenceSession(
+                str(model_path), providers=["CPUExecutionProvider"]
+            )
+            inputs = [i.name for i in session.get_inputs()]
+            outputs = [o.name for o in session.get_outputs()]
+        except Exception as exc:
+            self._session = None
+            self._load_failed_key = fail_key
+            logger.warning(
+                "trained_model_load_failed",
+                path=str(model_path),
+                error_type=type(exc).__name__,
+                error=str(exc)[:300],
+                detail=(
+                    "model file exists but could not be loaded "
+                    "(corrupt, unreadable, or incompatible) — "
+                    "vision stays 100% heuristic"
+                ),
+            )
+            return False
+        self._session = session
         self._model_path = model_path
         self._detector_overrides = detector_overrides
+        self._load_failed_key = None
         logger.info(
             "trained_model_loaded",
             path=str(model_path),
-            inputs=[i.name for i in self._session.get_inputs()],
-            outputs=[o.name for o in self._session.get_outputs()],
+            inputs=inputs,
+            outputs=outputs,
         )
         return True
 

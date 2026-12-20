@@ -35,6 +35,7 @@ from .schemas import (
     ZonePhaseResponse,
     ZoneTendency,
 )
+from ..db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.analysis")
 
@@ -209,7 +210,7 @@ def average(values: Sequence[float]) -> Optional[float]:
 
 
 def _db_unavailable(exc: Exception) -> HTTPException:
-    logger.warning(f"Database unavailable for analysis write: {exc}")
+    logger.warning(f"Database unavailable for analysis write: {scrub_db_error_text(exc)}")
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Database unavailable — analysis writes require a connected database.",
@@ -217,7 +218,7 @@ def _db_unavailable(exc: Exception) -> HTTPException:
 
 
 def _bad_reference(exc: Exception) -> HTTPException:
-    logger.warning(f"Analysis ingest rejected (bad reference): {exc}")
+    logger.warning(f"Analysis ingest rejected (bad reference): {scrub_db_error_text(exc)}")
     return HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         detail="Unknown match_id (or conflicting row) — ingest requires an existing match.",

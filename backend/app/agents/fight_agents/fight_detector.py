@@ -14,6 +14,7 @@ from enum import Enum
 import structlog
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventPriority, EventRecord
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.fight_detector")
 
@@ -56,6 +57,14 @@ class FightSignal(str, Enum):
     # Phase 22 (M4): a team's alive count fell — players were eliminated
     # (distinct from a knock: the squad actually shrank).
     ALIVE_DELTA = "alive_delta"
+
+# Phase 41 (L-7): HP-drop signal confidence is a HEURISTIC WEIGHT for
+# fight-promotion scoring, NOT a measured probability — the measured
+# quantity is the signal ``value`` (HP lost per second). An HP drop
+# attributed to a known source team weighs more than an unattributed
+# one. Named so no reader mistakes 0.9/0.5 for calibrated accuracy.
+HP_DROP_CONFIDENCE_ATTRIBUTED = 0.9
+HP_DROP_CONFIDENCE_UNATTRIBUTED = 0.5
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # PHASE 31B — CLUTCH DERIVATION (pure helpers)
@@ -599,7 +608,12 @@ class FightDetector(BaseAgent):
             location_y=location_y,
             damage=int(round(drop)),
             weapon=weapon,
-            confidence=0.9 if source_team_id else 0.5,
+            # Heuristic weight, not a measured probability (L-7).
+            confidence=(
+                HP_DROP_CONFIDENCE_ATTRIBUTED
+                if source_team_id
+                else HP_DROP_CONFIDENCE_UNATTRIBUTED
+            ),
         )
 
         return self.process_signal(signal)
@@ -1167,7 +1181,7 @@ class FightDetector(BaseAgent):
                     match_id=payload.get("match_id") or self.config.match_id,
                 )
             except Exception as e:
-                self._log.warning(f"Failed to publish fight.detected: {e}")
+                self._log.warning(f"Failed to publish fight.detected: {scrub_db_error_text(e)}")
     
     def _determine_fight_type(self, fight: PotentialFight) -> FightType:
         """Determine the type of fight"""

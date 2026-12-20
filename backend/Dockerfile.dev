@@ -48,6 +48,22 @@ USER aegis
 # Dev dependencies are included (the dev compose stack needs pytest etc.).
 RUN poetry install --no-root
 
+# Trained-model runtime: onnxruntime ONLY (Phase 41 Batch 5b, QA F-1).
+# pyproject's `ml` extra lists onnxruntime but never declares it as a
+# dependency, so it is absent from poetry.lock and `poetry install
+# --extras ml` would not provide it — and the full extra would drag in
+# torch/ultralytics/paddlepaddle (GBs) that the ONNX killfeed path never
+# imports. Installing the single pinned wheel into the venv is the
+# minimal honest fix; declare it in pyproject + relock as a follow-up.
+# 1.20.1: py3.11 wheel, opset-17 model support, numpy>=1.21.6 satisfied
+# by the locked numpy 1.26.4 (no silent numpy upgrade). Without this the
+# registry logs "onnxruntime_missing" and stays heuristic even with the
+# model mounted. Override with --build-arg ONNXRUNTIME_VERSION=...
+ARG ONNXRUNTIME_VERSION=1.20.1
+RUN /app/.venv/bin/pip install --no-cache-dir \
+        "onnxruntime==${ONNXRUNTIME_VERSION}" \
+    && /app/.venv/bin/python -c "import onnxruntime; print('onnxruntime', onnxruntime.__version__)"
+
 # Application source (overlaid by bind mounts in compose).
 COPY --chown=aegis:aegis backend/app ./app
 COPY --chown=aegis:aegis backend/alembic ./alembic

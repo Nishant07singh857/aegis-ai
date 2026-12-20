@@ -79,11 +79,16 @@ from .narrative_agents import (
     StorylineBuilder, RivalryTracker, ComebackDetector, DocumentaryGenerator,
 )
 from .highlight_agents import (
-    ClipDetector, ReplayDirector, MontageGenerator, ContentPublisher,
+    ClipDetector, ReplayDirector, MontageGenerator,
 )
+# NOTE (M-9, Phase 41): ContentPublisher is intentionally NOT
+# imported here. It has no platform client and never publishes
+# (jobs are recorded as not_implemented); constructing it would
+# present a dormant queue as a live publishing agent.
 from .referee_agents import (
     RuleEnforcer, DisputeResolver,
 )
+from ..db.error_scrub import scrub_db_error_text
 # NOTE (H-4, Phase 40): CheatingDetector is intentionally NOT imported
 # here, for the same reason as the three predictors above — it would
 # fabricate cheating verdicts from uncalibrated constants if wired.
@@ -540,12 +545,9 @@ class AgentOrchestrator:
         )
         self._register_agent("documentary_generator", "documentary_generator", documentary_gen, AgentPriority.BACKGROUND)
         
-        content_publisher = ContentPublisher(
-            config=self._make_config("content_publisher", "content_publisher", AgentPriority.BACKGROUND),
-            event_bus=self.event_bus,
-        )
-        self._register_agent("content_publisher", "content_publisher", content_publisher, AgentPriority.BACKGROUND)
-        
+        # M-9 (Phase 41): ContentPublisher NOT constructed — dormant,
+        # never publishes (see import note above).
+
         # Memory agents
         team_memory = TeamMemory(
             config=self._make_config("team_memory", "team_memory", AgentPriority.BACKGROUND),
@@ -617,7 +619,7 @@ class AgentOrchestrator:
             )
         except Exception as e:
             self._log.warning(
-                f"Lifecycle publish failed ({event_type}): {e}"
+                f"Lifecycle publish failed ({event_type}): {scrub_db_error_text(e)}"
             )
     
     def _make_config(
@@ -709,7 +711,7 @@ class AgentOrchestrator:
             return True
         except Exception as e:
             self._log.error(
-                f"Failed to start agent {agent_id}: {e}"
+                f"Failed to start agent {agent_id}: {scrub_db_error_text(e)}"
             )
             self.state.startup_errors.append(
                 f"{agent_id}: {str(e)}"
@@ -771,7 +773,7 @@ class AgentOrchestrator:
             return True
         except Exception as e:
             self._log.error(
-                f"Failed to stop agent {agent_id}: {e}"
+                f"Failed to stop agent {agent_id}: {scrub_db_error_text(e)}"
             )
             return False
     
@@ -781,7 +783,7 @@ class AgentOrchestrator:
             try:
                 await agent.pause()
             except Exception as e:
-                self._log.error(f"Failed to pause agent {agent_id}: {e}")
+                self._log.error(f"Failed to pause agent {agent_id}: {scrub_db_error_text(e)}")
         self._log.info("All agents paused")
     
     async def resume_all(self) -> None:
@@ -790,7 +792,7 @@ class AgentOrchestrator:
             try:
                 await agent.resume()
             except Exception as e:
-                self._log.error(f"Failed to resume agent {agent_id}: {e}")
+                self._log.error(f"Failed to resume agent {agent_id}: {scrub_db_error_text(e)}")
         self._log.info("All agents resumed")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -828,7 +830,7 @@ class AgentOrchestrator:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Monitor error: {e}")
+                self._log.error(f"Monitor error: {scrub_db_error_text(e)}")
                 self.state.runtime_errors += 1
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

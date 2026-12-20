@@ -29,6 +29,7 @@ from app.agents.prediction_agents.win_probability import (
     score_live_win_probability,
     snapshot_map,
 )
+from ....db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.api.predictions")
 
@@ -77,7 +78,7 @@ class PredictionService:
                     tid, limit=5
                 )
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("form lookup failed", team_id=tid, error=str(exc))
+                logger.warning("form lookup failed", team_id=tid, error=scrub_db_error_text(exc))
                 results = None
             if results:
                 form_by_team[tid] = results
@@ -97,7 +98,7 @@ class PredictionService:
                     rec = await self.provider.get_head_to_head(a, b, kind="team")
                 except Exception as exc:  # pragma: no cover - defensive
                     logger.warning(
-                        "h2h lookup failed", a=a, b=b, error=str(exc)
+                        "h2h lookup failed", a=a, b=b, error=scrub_db_error_text(exc)
                     )
                     rec = None
                 if rec:
@@ -109,7 +110,7 @@ class PredictionService:
             if zone and zone.get("phase") is not None:
                 zone_phase = int(zone["phase"])
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("zone context lookup failed", error=str(exc))
+            logger.warning("zone context lookup failed", error=scrub_db_error_text(exc))
 
         scored = score_live_win_probability(
             teams,

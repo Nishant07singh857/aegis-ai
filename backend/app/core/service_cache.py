@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from app.core.cache import cache_manager
+from ..db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.service_cache")
 
@@ -62,7 +63,7 @@ class ServiceCache:
             if payload is not None:
                 return True, self._deserialize(payload)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.debug(f"{self.namespace} Redis cache read failed: {exc}")
+            logger.debug(f"{self.namespace} Redis cache read failed: {scrub_db_error_text(exc)}")
         entry = self._local.get(key)
         if entry is not None:
             expires_at, value = entry
@@ -78,7 +79,7 @@ class ServiceCache:
         try:
             await cache_manager.set(key, self._serialize(value), ttl=self.ttl)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.debug(f"{self.namespace} Redis cache write failed: {exc}")
+            logger.debug(f"{self.namespace} Redis cache write failed: {scrub_db_error_text(exc)}")
 
     # ---------- invalidation ----------
 

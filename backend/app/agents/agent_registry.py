@@ -20,6 +20,7 @@ import structlog
 
 from .base_agent import BaseAgent, AgentState, AgentPriority
 from ..core.event_bus import EventBus
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.registry")
 
@@ -301,7 +302,7 @@ class AgentRegistry:
                 self.mark_active(agent.config.agent_id)
                 started += 1
             except Exception as e:
-                self._log.error(f"Failed to start agent {agent.config.agent_id}: {e}")
+                self._log.error(f"Failed to start agent {agent.config.agent_id}: {scrub_db_error_text(e)}")
                 self._total_errors += 1
         
         return started
@@ -317,7 +318,7 @@ class AgentRegistry:
                 self.mark_inactive(agent.config.agent_id)
                 stopped += 1
             except Exception as e:
-                self._log.error(f"Failed to stop agent {agent.config.agent_id}: {e}")
+                self._log.error(f"Failed to stop agent {agent.config.agent_id}: {scrub_db_error_text(e)}")
                 self._total_errors += 1
         
         return stopped
@@ -332,7 +333,7 @@ class AgentRegistry:
                 self.mark_inactive(agent_id)
                 stopped += 1
             except Exception as e:
-                self._log.error(f"Failed to stop agent {agent_id}: {e}")
+                self._log.error(f"Failed to stop agent {agent_id}: {scrub_db_error_text(e)}")
                 self._total_errors += 1
         
         return stopped

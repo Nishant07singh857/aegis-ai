@@ -30,6 +30,7 @@ import numpy as np
 # NOTE: cv2 at module top on purpose -- OpenCV's import-time initialization
 # happens in the main thread rather than lazily inside worker threads.
 import cv2
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.capture")
 
@@ -451,7 +452,7 @@ class FrameGrabber:
                 try:
                     handle = await asyncio.to_thread(self._open_handle, config)
                 except Exception as e:
-                    await self._note_failure(config, f"open failed: {e}", backoff)
+                    await self._note_failure(config, f"open failed: {scrub_db_error_text(e)}", backoff)
                     backoff = self._next_backoff(backoff)
                     continue
 
@@ -505,7 +506,7 @@ class FrameGrabber:
                 break
             except Exception as e:
                 # The loop itself must never die on a bad frame/handle.
-                await self._note_failure(config, str(e)[:300], backoff)
+                await self._note_failure(config, str(e), backoff)
                 backoff = self._next_backoff(backoff)
 
             # Time-aware pacing: keep the effective FPS close to target.
@@ -518,6 +519,9 @@ class FrameGrabber:
 
     async def _note_failure(self, config: StreamConfig, error: str, backoff: float) -> None:
         """Record a failure, flip state, close the stale handle, back off."""
+        # Phase 41 (3F): choke point — source_url can carry RTSP/RTMP
+        # credentials; scrub before health/last_error/log surfacing.
+        error = scrub_db_error_text(error)[:300]
         source_id = config.source_id
         self._capture_errors[source_id] += 1
         # Phase 22 (W3): failures count as drops + health errors too.

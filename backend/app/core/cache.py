@@ -14,6 +14,7 @@ import redis.asyncio as redis
 import structlog
 
 from ..config import settings
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.cache")
 
@@ -62,7 +63,7 @@ class CacheManager:
             self._stats["misses"] += 1
             return None
         except Exception as e:
-            logger.error(f"Cache get error: {e}")
+            logger.error(f"Cache get error: {scrub_db_error_text(e)}")
             return None
     
     async def set(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
@@ -79,7 +80,7 @@ class CacheManager:
             self._stats["sets"] += 1
             return True
         except Exception as e:
-            logger.error(f"Cache set error: {e}")
+            logger.error(f"Cache set error: {scrub_db_error_text(e)}")
             return False
     
     async def delete(self, key: str) -> bool:
@@ -89,7 +90,7 @@ class CacheManager:
             self._stats["deletes"] += 1
             return True
         except Exception as e:
-            logger.error(f"Cache delete error: {e}")
+            logger.error(f"Cache delete error: {scrub_db_error_text(e)}")
             return False
     
     async def exists(self, key: str) -> bool:

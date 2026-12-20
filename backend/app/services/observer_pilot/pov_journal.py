@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.observer_pilot.journal")
 
@@ -86,7 +87,7 @@ class POVJournal:
             return row_id
         except Exception as exc:  # pragma: no cover - defensive
             self.stats["events_dropped"] += 1
-            logger.warning("pov_journal_record_failed", error=str(exc)[:200])
+            logger.warning("pov_journal_record_failed", error=scrub_db_error_text(exc)[:200])
             return None
 
     async def _persist(self, row_id: str, entry: Dict[str, Any]) -> None:
@@ -128,7 +129,7 @@ class POVJournal:
             self.stats["events_persisted"] += 1
         except Exception as exc:
             self.stats["events_dropped"] += 1
-            logger.warning("pov_journal_drop", error=str(exc)[:200])
+            logger.warning("pov_journal_drop", error=scrub_db_error_text(exc)[:200])
 
     # ── read path ────────────────────────────────────────────────
 
@@ -165,7 +166,7 @@ class POVJournal:
                     out.append(data)
                 return out
         except Exception as exc:
-            logger.warning("pov_journal_recent_failed", error=str(exc)[:200])
+            logger.warning("pov_journal_recent_failed", error=scrub_db_error_text(exc)[:200])
             return self.recent_sync(limit=limit, slot_number=slot_number)
 
     def recent_sync(

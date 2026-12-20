@@ -151,6 +151,29 @@ Failure isolation + honest health (capture/feed_health_monitor.py):
   sources registered) -> no events and an honestly empty status.
   No fake frames, no fake events, ever.
 
+Phase 41 (L-1 + M-1 residual) — frozen-feed exclusion, fail-closed
+on-air: a feed in stale_frames/no_signal is throttled to a slow
+recheck cadence (1-in-N round-robin turns, N =
+``resolve_frozen_recheck_every``, default 4); skipped turns do NOT
+consume a batch slot — the batch fills with healthy feeds instead —
+and are counted per feed in health (``frozen_skips``). The recheck
+turn is a probe: if the frame content is still frozen (or still
+absent) no readers run and nothing is emitted, so a frozen feed
+cannot feed stale facts into director decisions; the first FRESH
+frame resumes normal sampling on that same sample. Recovery is
+therefore detected within one recheck interval, at the cost of that
+interval's delay — the stated safety valve, not blindness.
+Suppression is a safety invariant separate from the scheduling
+throttle: it applies even when a transient provider error has made
+the feed unthrottled for scheduling, and
+``resolve_frozen_recheck_every`` <= 1 disables only the scheduling
+throttle (every turn samples), never the suppression. And the
+on-air provider is fail-closed once a slot is known: a raising or
+invalid provider keeps the last-known on-air slot excluded (a valid
+``None`` still clears it), and exclusion is enforced at sampling
+time, not only at adoption/sync, so a director switch takes effect
+on the next tick even for explicitly-added feeds.
+
 Builder: ``build_multi_feed_monitor()`` below is the production entry
 point (mirrors ``build_vision_intelligence_service``); the coordinator
 wires it into the app lifespan or attaches it to a
@@ -174,6 +197,7 @@ import structlog
 
 from .capture.config import CaptureConfig, load_capture_config
 from .capture.feed_health_monitor import MultiFeedHealthTracker
+from ..db.error_scrub import scrub_db_error_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only (avoids the cv2 import)
     from .capture.frame_grabber import CapturedFrame
@@ -302,6 +326,23 @@ def resolve_force_parse_every(config: Any) -> int:
     )
 
 
+def resolve_frozen_recheck_every(config: Any) -> int:
+    """Phase 41 (L-1): a stale_frames/no_signal feed is sampled on
+    1-in-N of its round-robin turns (default 4 — at 16 feeds a turn
+    is ~2 s, so recovery is rechecked about every 8 s; a small fleet
+    rechecks about every 2 s). <= 1 disables the SCHEDULING throttle
+    only (every turn samples). It does NOT disable stale-content
+    suppression: suppression is a safety invariant, so a still-frozen
+    sample runs no readers and emits nothing at any setting — only a
+    fresh frame resumes emission."""
+    return _cfg_int(
+        config,
+        "monitor_frozen_recheck_every",
+        "AEGIS_MONITOR_FROZEN_RECHECK_EVERY",
+        4,
+    )
+
+
 def _load_band_filter() -> Optional[Any]:
     """Worker B's BandChangeFilter, or None. Import-guarded and
     fail-open by construction: a missing module, a constructor that
@@ -316,7 +357,7 @@ def _load_band_filter() -> Optional[Any]:
     try:
         return BandChangeFilter()
     except Exception as exc:
-        log.warning("band_change_filter_unavailable", error=str(exc)[:200])
+        log.warning("band_change_filter_unavailable", error=scrub_db_error_text(exc)[:200])
         return None
 
 
@@ -395,7 +436,7 @@ def default_reader_factory(slot_number: int, source_id: str) -> FeedReaderBundle
         killfeed = KillFeedDetector()
     except Exception as exc:  # pragma: no cover - defensive
         log.warning("monitor_killfeed_unavailable", source_id=source_id,
-                    error=str(exc)[:200])
+                    error=scrub_db_error_text(exc)[:200])
     try:
         from .detectors.hud import AliveCountReader, ZoneTimerReader
 
@@ -403,14 +444,14 @@ def default_reader_factory(slot_number: int, source_id: str) -> FeedReaderBundle
         zone = ZoneTimerReader()
     except Exception as exc:
         log.warning("monitor_hud_readers_unavailable", source_id=source_id,
-                    error=str(exc)[:200])
+                    error=scrub_db_error_text(exc)[:200])
     try:
         from .detectors.pov_reader import POVReader
 
         pov = POVReader()
     except Exception as exc:
         log.warning("monitor_pov_reader_unavailable", source_id=source_id,
-                    error=str(exc)[:200])
+                    error=scrub_db_error_text(exc)[:200])
     return FeedReaderBundle(killfeed=killfeed, alive=alive, zone=zone, pov=pov)
 
 
@@ -983,7 +1024,7 @@ class FeedMonitor:
                     roster_provider=roster_provider,
                 )
             except Exception as exc:  # pragma: no cover - defensive
-                self._log.warning("pov_tracker_unavailable", error=str(exc)[:200])
+                self._log.warning("pov_tracker_unavailable", error=scrub_db_error_text(exc)[:200])
         self._pov_state: Optional[Any] = None
         self._pov_signature: Optional[str] = None
         self._pov_stale = False
@@ -992,25 +1033,65 @@ class FeedMonitor:
 
     # -- one sample ----------------------------------------------------
 
+    def mark_pov_stale(self) -> None:
+        """Phase 41 (L-1): the scheduler skipped this feed as
+        frozen/silent — any cached POV state is served stale (its
+        original ``observed_at`` is kept) until a fresh frame is
+        actually read again."""
+        if self._pov_state is not None:
+            self._pov_stale = True
+
     def sample_once(self, now: float) -> List[Any]:
         health = self._health
+        # Phase 41 (L-1): was this feed already frozen/silent BEFORE
+        # this sample? Then this sample is a recheck probe (see the
+        # suppression below). Evaluated pre-sample because the
+        # sample itself refreshes the very timestamps the state is
+        # derived from. This uses the SUPPRESSION predicate, not the
+        # scheduling throttle: should_throttle exempts erroring
+        # feeds, and reusing it here let a transient provider error
+        # re-open emission from frozen pixels on the next sample.
+        frozen_probe = health.should_suppress_stale(self.spec.source_id, now)
         health.record_sample_start(self.spec.source_id, now)
         started = time.perf_counter()
         try:
             frame = self.spec.frame_provider()
         except Exception as exc:
             health.record_error(
-                self.spec.source_id, f"frame_provider: {exc}", now
+                self.spec.source_id, f"frame_provider: {scrub_db_error_text(exc)}", now
             )
-            self._log.warning("monitor_frame_provider_failed", error=str(exc)[:200])
+            self._log.warning("monitor_frame_provider_failed", error=scrub_db_error_text(exc)[:200])
             return []
         image = getattr(frame, "image", None) if frame is not None else None
         if frame is None or image is None:
             health.record_no_frame(self.spec.source_id, now)
+            if frozen_probe:
+                health.record_frozen_suppressed(self.spec.source_id)
+                self.mark_pov_stale()
             return []
-        health.record_frame(
+        fresh = health.record_frame(
             self.spec.source_id, _frame_signature(frame), now
         )
+        if frozen_probe and not fresh:
+            # Still frozen: the pixels are the same ones that already
+            # aged past the stale window, so any reader output would
+            # be a stale fact re-presented as current (e.g. a
+            # killfeed entry confirming its vote from a frozen
+            # screen). Run no readers, emit nothing, count it. The
+            # first fresh frame (``fresh`` True) falls through to
+            # normal sampling below — recovery resumes immediately.
+            # Honest limit: freshness is the strided content
+            # signature, so a change too small to move that signature
+            # on an otherwise static screen stays suppressed until
+            # the signature moves; a live spectator frame changes
+            # constantly, a frozen one by definition does not.
+            health.record_frozen_suppressed(self.spec.source_id)
+            self.mark_pov_stale()
+            health.record_success(
+                self.spec.source_id, now,
+                sample_ms=(time.perf_counter() - started) * 1000.0,
+            )
+            return []
 
         # Phase 28 pre-filter: an unchanged killfeed band cannot
         # contain a NEW killfeed entry, so the expensive killfeed
@@ -1041,36 +1122,36 @@ class FeedMonitor:
                     events.append(cand.make_event(now))
             except Exception as exc:
                 health.record_reader_error(
-                    self.spec.source_id, f"killfeed: {exc}", now
+                    self.spec.source_id, f"killfeed: {scrub_db_error_text(exc)}", now
                 )
-                self._log.warning("monitor_killfeed_failed", error=str(exc)[:200])
+                self._log.warning("monitor_killfeed_failed", error=scrub_db_error_text(exc)[:200])
         try:
             ev = self._read_alive(image, now)
             if ev is not None:
                 events.append(ev)
         except Exception as exc:
             health.record_reader_error(
-                self.spec.source_id, f"alive: {exc}", now
+                self.spec.source_id, f"alive: {scrub_db_error_text(exc)}", now
             )
-            self._log.warning("monitor_alive_failed", error=str(exc)[:200])
+            self._log.warning("monitor_alive_failed", error=scrub_db_error_text(exc)[:200])
         try:
             ev = self._read_zone(image, now)
             if ev is not None:
                 events.append(ev)
         except Exception as exc:
             health.record_reader_error(
-                self.spec.source_id, f"zone: {exc}", now
+                self.spec.source_id, f"zone: {scrub_db_error_text(exc)}", now
             )
-            self._log.warning("monitor_zone_failed", error=str(exc)[:200])
+            self._log.warning("monitor_zone_failed", error=scrub_db_error_text(exc)[:200])
         # Phase 29 (W1): POV read. Emits NO bus events -- it maintains
         # this feed's FeedPOVState for the pilot service (pov_state()).
         try:
             self._update_pov(image, now)
         except Exception as exc:
             health.record_reader_error(
-                self.spec.source_id, f"pov: {exc}", now
+                self.spec.source_id, f"pov: {scrub_db_error_text(exc)}", now
             )
-            self._log.warning("monitor_pov_failed", error=str(exc)[:200])
+            self._log.warning("monitor_pov_failed", error=scrub_db_error_text(exc)[:200])
 
         for event in events:
             self._stamp(event)
@@ -1114,7 +1195,7 @@ class FeedMonitor:
             except Exception as exc:
                 self._filter_errors += 1
                 self._log.warning(
-                    "band_change_filter_failed_fail_open", error=str(exc)[:200]
+                    "band_change_filter_failed_fail_open", error=scrub_db_error_text(exc)[:200]
                 )
                 return True
 
@@ -1379,6 +1460,20 @@ class MultiFeedMonitorService:
         # primary feed is excluded LIVE (see ``excluded_slots``), not
         # frozen at build time.
         self._on_air_slot_provider = on_air_slot_provider
+        # Phase 41 (M-1 residual): last slot the provider validly
+        # reported. A raising/invalid provider keeps THIS slot
+        # excluded (fail-closed) instead of watching everything;
+        # only a valid None (director cleared on-air) or a new valid
+        # slot replaces it. None until first known — before that a
+        # broken provider still fails open, there is nothing known
+        # to exclude.
+        self._last_known_on_air_slot: Optional[int] = None
+        self._on_air_provider_errors = 0
+        self._on_air_sampling_skips = 0
+        # Phase 41 (L-1): per-feed count of consecutive throttled
+        # (stale_frames/no_signal) round-robin turns, driving the
+        # 1-in-N recheck cadence in _select_batch.
+        self._frozen_turns: Dict[str, int] = {}
         # Honest counters.
         self._events_emitted = 0
         self._duplicates_suppressed = 0
@@ -1422,6 +1517,7 @@ class MultiFeedMonitorService:
             return False
         self._order = [s for s in self._order if s != source_id]
         self._auto_sources.discard(source_id)
+        self._frozen_turns.pop(source_id, None)
         self.health.unregister_feed(source_id)
         log.info("monitor_feed_removed", source_id=source_id)
         return True
@@ -1433,7 +1529,11 @@ class MultiFeedMonitorService:
         if monitor is None:
             return False
         monitor.enabled = bool(enabled)
-        if not enabled:
+        if enabled:
+            # A re-enabled feed's first throttled turn is a recheck
+            # probe, not a skip (see _select_batch cadence).
+            self._frozen_turns.pop(source_id, None)
+        else:
             monitor.voter.reset()
         self.health.set_running(
             source_id, self._running and monitor.enabled
@@ -1472,9 +1572,15 @@ class MultiFeedMonitorService:
     def _current_on_air_slot(self) -> Optional[int]:
         """The manager's on-air (primary) slot right now, or None.
 
-        Best-effort: a raising provider, or a value outside 1..16,
-        means the slot is unknown — never a reason to crash a tick.
-        The static exclusion set still applies in that case.
+        Phase 41 (M-1 residual, fail-closed): a raising provider, or
+        a value that is not a valid slot, no longer means "watch
+        everything" once a slot has been validly reported — the
+        last-known slot stays excluded until the provider validly
+        reports a new slot or a valid ``None`` (director cleared
+        on-air). Before any slot is known there is nothing to keep
+        excluded, so a broken provider still fails open (and is
+        counted in ``status()``). Never a reason to crash a tick;
+        the static exclusion set always applies.
         """
         provider = self._on_air_slot_provider
         if provider is None:
@@ -1482,10 +1588,17 @@ class MultiFeedMonitorService:
         try:
             slot = provider()
         except Exception:
+            self._on_air_provider_errors += 1
+            return self._last_known_on_air_slot
+        if slot is None:
+            self._last_known_on_air_slot = None
             return None
-        if isinstance(slot, bool) or not isinstance(slot, int):
-            return None
-        return slot if 1 <= slot <= 16 else None
+        if isinstance(slot, bool) or not isinstance(slot, int) \
+                or not 1 <= slot <= 16:
+            self._on_air_provider_errors += 1
+            return self._last_known_on_air_slot
+        self._last_known_on_air_slot = slot
+        return slot
 
     @property
     def excluded_slots(self) -> Set[int]:
@@ -1618,7 +1731,7 @@ class MultiFeedMonitorService:
             except asyncio.CancelledError:
                 break
             except Exception as exc:  # the scheduler itself never dies
-                self._last_error = str(exc)[:300]
+                self._last_error = scrub_db_error_text(exc)[:300]
                 log.error("multi_feed_monitor_tick_failed", error=self._last_error)
             elapsed = time.perf_counter() - tick_started
             await asyncio.sleep(
@@ -1682,8 +1795,8 @@ class MultiFeedMonitorService:
                     self._get_sampler_executor(workers), monitor.sample_once, now
                 )
         except Exception as exc:  # sample_once is total; this is a belt
-            self.health.record_error(source_id, f"sample: {exc}", now)
-            self._last_error = str(exc)[:300]
+            self.health.record_error(source_id, f"sample: {scrub_db_error_text(exc)}", now)
+            self._last_error = scrub_db_error_text(exc)[:300]
             return [], now
         return raw_events, now
 
@@ -1705,10 +1818,83 @@ class MultiFeedMonitorService:
                 emitted.append(event)
             except Exception as exc:
                 self._ingest_errors += 1
-                self._last_error = str(exc)[:300]
+                self._last_error = scrub_db_error_text(exc)[:300]
                 log.error("monitor_ingest_failed", source_id=source_id,
                           error=self._last_error)
         return emitted
+
+    def _select_batch(self, enabled: List[str], batch: int) -> List[str]:
+        """Pick this tick's feeds in round-robin order.
+
+        Phase 41 (L-1 + M-1 residual): two kinds of feed do NOT
+        consume a batch slot — the scan continues past them so the
+        batch fills with healthy feeds (the frozen feed's cycles are
+        reallocated, not merely saved):
+
+          * a feed whose slot is currently excluded (static set or
+            live/last-known on-air) — exclusion enforced at sampling
+            time, so a director switch applies on the next tick even
+            before/without a grabber sync;
+          * a stale_frames/no_signal feed whose recheck is not due.
+            Its first throttled turn IS the recheck probe (the feed
+            may have recovered since its last sample — checking
+            first is the safety valve), then it is skipped for the
+            next N-1 turns (N = resolve_frozen_recheck_every).
+
+        Each enabled feed is examined at most once per tick, so a
+        fleet of frozen feeds yields only the due rechecks (possibly
+        none) and never samples a healthy feed twice to fill up.
+        With nothing frozen or excluded this selects exactly the
+        pre-Phase-41 round-robin batch, in the same order.
+        ``recheck_every`` <= 1 disables this scheduling throttle
+        only; stale-content suppression in ``sample_once`` still
+        applies (see ``resolve_frozen_recheck_every``).
+        """
+        now = self._clock()
+        excluded = self.excluded_slots
+        recheck_every = resolve_frozen_recheck_every(self.config)
+        count = min(batch, len(enabled))
+        start = self._rr_index % len(enabled)
+        batch_ids: List[str] = []
+        examined = 0
+        while len(batch_ids) < count and examined < len(enabled):
+            source_id = enabled[(start + examined) % len(enabled)]
+            examined += 1
+            monitor = self._feeds[source_id]
+            if monitor.spec.slot_number in excluded:
+                self._on_air_sampling_skips += 1
+                # Reset the frozen cadence while excluded: the first
+                # turn back from on-air exclusion is a recheck probe
+                # (suppressed if still frozen), not a skip carried
+                # over from before the director switch.
+                self._frozen_turns.pop(source_id, None)
+                continue
+            if recheck_every > 1 and self.health.should_throttle(
+                source_id, now
+            ):
+                turns = self._frozen_turns.get(source_id, 0) + 1
+                self._frozen_turns[source_id] = turns
+                if (turns - 1) % recheck_every != 0:
+                    self.health.record_frozen_skip(source_id)
+                    monitor.mark_pov_stale()
+                    continue
+                # Recheck turn: fall through and probe the feed.
+            elif recheck_every > 1 and self.health.should_suppress_stale(
+                source_id, now
+            ):
+                # Frozen/silent but not throttled: the feed is in the
+                # error state (scheduling exempts it so recovery
+                # surfaces promptly). Sample it — sample_once still
+                # suppresses stale content — but PRESERVE the frozen
+                # cadence counter: a transient error must not reset
+                # it and grant an immediate extra recheck cycle once
+                # the error clears.
+                pass
+            else:
+                self._frozen_turns.pop(source_id, None)
+            batch_ids.append(source_id)
+        self._rr_index = (start + examined) % len(enabled)
+        return batch_ids
 
     async def run_tick(self) -> int:
         """Sample the next round-robin batch of enabled feeds.
@@ -1725,6 +1911,11 @@ class MultiFeedMonitorService:
         (and therefore the slot stamped downstream) is identical to
         the sequential scheduler — completion order never decides
         attribution.
+
+        Phase 41: frozen/silent and currently-excluded (on-air) feeds
+        are passed over at selection (see ``_select_batch``), so the
+        return value can be below the batch size when few healthy
+        feeds remain — it always counts feeds actually sampled.
         """
         enabled = [
             sid for sid in self._order
@@ -1733,12 +1924,9 @@ class MultiFeedMonitorService:
         if not enabled:
             return 0
         batch = max(1, int(self.config.monitor_batch_size))
-        count = min(batch, len(enabled))
-        batch_ids: List[str] = []
-        for _ in range(count):
-            source_id = enabled[self._rr_index % len(enabled)]
-            self._rr_index = (self._rr_index + 1) % max(1, len(enabled))
-            batch_ids.append(source_id)
+        batch_ids = self._select_batch(enabled, batch)
+        if not batch_ids:
+            return 0
         workers = self._sampler_workers(len(batch_ids))
         if workers <= 1 or len(batch_ids) == 1:
             for source_id in batch_ids:
@@ -1757,9 +1945,20 @@ class MultiFeedMonitorService:
         Returns the events actually emitted to ingest. A failing feed
         returns [] and records its failure in health — it never raises
         into the scheduler or other feeds.
+
+        Phase 41 (M-1 residual): a feed whose slot is currently
+        excluded (live/last-known on-air or static set) is never
+        sampled, even when explicitly asked — the primary feed's
+        full pipeline already emits these facts. Frozen/silent
+        feeds are NOT refused here: an explicit sample is the
+        recheck probe, and ``FeedMonitor.sample_once`` suppresses
+        its readers if the frame is still frozen.
         """
         monitor = self._feeds.get(source_id)
         if monitor is None or not monitor.enabled:
+            return []
+        if self._slot_is_excluded(monitor.spec.slot_number):
+            self._on_air_sampling_skips += 1
             return []
         enabled_count = sum(1 for m in self._feeds.values() if m.enabled)
         workers = self._sampler_workers(max(1, enabled_count))
@@ -1871,6 +2070,23 @@ class MultiFeedMonitorService:
                 "pool_size": self._sampler_executor_size,
                 "force_parse_every": resolve_force_parse_every(self.config),
                 "band_filter_available": self._band_filter is not None,
+                # Phase 41 (L-1): frozen/silent throttling, fleet-wide
+                # (per-feed counts ride in each feed's health record).
+                "frozen_recheck_every": resolve_frozen_recheck_every(
+                    self.config
+                ),
+                "frozen_skips": sum(
+                    rec.get("frozen_skips", 0)
+                    for rec in feeds_health.values() if rec
+                ),
+                "frozen_suppressed_samples": sum(
+                    rec.get("frozen_suppressed_samples", 0)
+                    for rec in feeds_health.values() if rec
+                ),
+                "feeds_throttled": sum(
+                    1 for rec in feeds_health.values()
+                    if rec and rec.get("throttled")
+                ),
                 **totals,
             },
             "cross_feed": {
@@ -1878,6 +2094,11 @@ class MultiFeedMonitorService:
                 "duplicates_suppressed": self._duplicates_suppressed,
                 "alive_last_emitted": self._alive_last,
                 "zone_last_phase_emitted": self._zone_last_phase,
+                # Phase 41 (M-1 residual): fail-closed on-air state.
+                "excluded_slots": sorted(self.excluded_slots),
+                "on_air_slot_last_known": self._last_known_on_air_slot,
+                "on_air_provider_errors": self._on_air_provider_errors,
+                "on_air_sampling_skips": self._on_air_sampling_skips,
             },
             "events_emitted": self._events_emitted,
             "ingest_errors": self._ingest_errors,
@@ -1943,7 +2164,10 @@ def build_multi_feed_monitor(
     if exclude_slots:
         service.exclude_slots(set(exclude_slots))
     for spec in feeds or []:
-        if spec.slot_number in service._excluded_slots:
+        # Live exclusion (static + on-air), not just the static set:
+        # an explicit feed on the current on-air slot is skipped
+        # here instead of making add_feed raise out of the builder.
+        if spec.slot_number in service.excluded_slots:
             log.info("monitor_feed_skipped_excluded", source_id=spec.source_id,
                      slot=spec.slot_number)
             continue
@@ -1973,6 +2197,7 @@ __all__ = [
     "default_reader_factory",
     "read_killfeed_candidates",
     "resolve_force_parse_every",
+    "resolve_frozen_recheck_every",
     "resolve_sampler_mode",
     "resolve_sampler_workers",
     "slot_from_source_id",

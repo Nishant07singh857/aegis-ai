@@ -17,6 +17,7 @@ from collections import deque
 import structlog
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventPriority, EventRecord
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.commentary")
 
@@ -600,7 +601,7 @@ Keep it informative but casual. Bridge the silence naturally.
                 self._log.warning(
                     "AI provider layer unavailable; commentary will use "
                     "honest template fallback only",
-                    error=str(e),
+                    error=scrub_db_error_text(e),
                 )
                 self._llm_provider_failed = True
         return self._llm_provider
@@ -651,7 +652,7 @@ Keep it informative but casual. Bridge the silence naturally.
                 self._log.warning(
                     "LLM provider failed; using honest template fallback",
                     provider=getattr(provider, "name", "unknown"),
-                    error=str(e),
+                    error=scrub_db_error_text(e),
                 )
 
         # Honest template fallback via HeuristicProvider. The provider
@@ -995,7 +996,7 @@ Keep it informative but casual. Bridge the silence naturally.
                     match_id=data.get("match_id") or self.config.match_id,
                 )
             except Exception as e:
-                self._log.warning(f"Failed to publish commentary.line: {e}")
+                self._log.warning(f"Failed to publish commentary.line: {scrub_db_error_text(e)}")
         except Exception:
             pass
 

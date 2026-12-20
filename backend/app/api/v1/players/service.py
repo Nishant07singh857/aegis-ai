@@ -27,6 +27,7 @@ from .schemas import (
     PlayerResponse,
     PlayerUpdate,
 )
+from ....db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.players")
 
@@ -61,7 +62,7 @@ def _response(player: Player) -> PlayerResponse:
 
 
 def _db_unavailable(exc: Exception) -> HTTPException:
-    logger.warning(f"Database unavailable for players write: {exc}")
+    logger.warning(f"Database unavailable for players write: {scrub_db_error_text(exc)}")
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Database unavailable — player changes require a connected database.",
@@ -127,7 +128,7 @@ class PlayerService:
             filters = {"team_id": team_id} if team_id else None
             rows = await self.repo.get_all(skip=skip, limit=limit, order_by="name", filters=filters)
         except Exception as exc:
-            logger.warning(f"DB read failed for players list: {exc}")
+            logger.warning(f"DB read failed for players list: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot list players right now.",
@@ -148,7 +149,7 @@ class PlayerService:
         try:
             row = await self.repo.get(player_id)
         except Exception as exc:
-            logger.warning(f"DB read failed for player {player_id}: {exc}")
+            logger.warning(f"DB read failed for player {player_id}: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot fetch player right now.",

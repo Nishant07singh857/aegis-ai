@@ -21,17 +21,21 @@ whose scope is this worker:
 
 What this file does NOT prove (stated, not hidden):
 
-* Suite-wide DB isolation. Tests that reach the DB through the app
-  lifespan / ``TestClient`` / ``get_db`` still share ``./test.db``
-  via the module-global engine — see the ``db_session`` docstring.
-* That dossier-PDF generation works. ``fpdf2`` is absent in this
-  environment and the minimal stub has no PDF methods, so the five
-  PDF-generation tests in ``test_dossier_pdf.py`` cannot pass here
-  under any stub. Their outcome (collection error standalone, 5
-  failures when a collection-time stub from another file is
-  present) is order-dependent on OTHER files' stubs, which are
-  outside this worker's file scope. This file proves only that the
-  Phase 33 file adds no leak of its own.
+* Suite-wide DB isolation *by itself*. That gap (tests reaching the
+  DB through the app lifespan / ``TestClient`` / ``get_db`` sharing
+  ``./test.db`` via the module-global engine) was closed suite-wide
+  by the Phase 37 W3 autouse fixture ``_isolated_db_per_test`` in
+  ``tests/conftest.py``, which rebinds the production engine/session
+  globals to a fresh per-test DB for EVERY test. This file proves
+  the ``db_session`` fixture's own isolation; the suite-wide claim
+  rests on the conftest fixture, not on these tests.
+* That dossier-PDF generation works. ``fpdf2`` is a declared
+  dependency and is installed in the current test venv (Phase 40
+  ledger §2), so the stub-teardown proof below is skipped when the
+  real package is present (see its ``skipif``) and PDF generation
+  is exercised by ``test_dossier_pdf.py`` against the real library,
+  not proved here. This file proves only that the Phase 33 file
+  adds no ``sys.modules`` leak of its own when fpdf is absent.
 * The narrowed skip in ``test_phase26_lifespan_monitor.py``: that
   file is skipped at collection here (``fakeredis`` absent), so its
   narrowed branch never executes in this environment. The narrowed

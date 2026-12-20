@@ -4,6 +4,7 @@ AEGIS AI - Central Configuration System
 Production-grade settings with comprehensive validation
 """
 
+import json
 import logging
 import logging.config
 from pathlib import Path
@@ -16,14 +17,6 @@ class Environment(str, Enum):
     DEVELOPMENT = "development"
     STAGING = "staging" 
     PRODUCTION = "production"
-
-class BGMI_MAP(str, Enum):
-    ERANGEL = "erangel"
-    MIRAMAR = "miramar"
-    SANHOK = "sanhok"
-    VIKENDI = "vikendi"
-    LIVIK = "livik"
-    KARAKIN = "karakin"
 
 class AgentPriority(int, Enum):
     CRITICAL = 100
@@ -87,7 +80,6 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = Field(default=1440, ge=1, description="JWT expiry in minutes")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)
-    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, ge=1)
     API_KEY_HEADER: str = "X-API-Key"
     BCRYPT_ROUNDS: int = Field(default=12, ge=4, le=31)
     # Fernet key for at-rest encryption of sensitive data (e.g. stored API keys).
@@ -102,7 +94,18 @@ class Settings(BaseSettings):
     ADMIN_USERNAME: str = Field(default="admin", description="Operator username for /api/v1/auth/token login")
     ADMIN_PASSWORD: Optional[SecretStr] = Field(default=None, description="Operator password; login disabled when unset. ALSO seeds the first DB admin together with ADMIN_EMAIL (Phase 6).")
     ADMIN_EMAIL: Optional[str] = Field(default=None, description="Email of the first admin user. When ADMIN_EMAIL and ADMIN_PASSWORD are both set and no admin user exists in the DB, one is seeded at startup (bcrypt-hashed, never plaintext).")
-    ADMIN_API_KEYS: List[str] = Field(default=[], description="Static allowlist of operator API keys (dev/demo grade)")
+    # Phase 41 (M-2) operator kill-switch: True disables operator
+    # password login and revokes already-issued operator JWTs (REST+WS)
+    # immediately. Static ADMIN_API_KEYS stay as break-glass service
+    # auth; revoke those separately. Default off (operator enabled).
+    OPERATOR_LOGIN_DISABLED: bool = Field(default=False, description="Kill-switch: disable operator password login + revoke operator JWTs")
+    # Phase 41 (L-11): SecretStr so key material never appears in
+    # settings repr/serialization. Entries SHOULD be hashed at rest as
+    # "sha256:<hex digest of raw key>" (see deps.hash_api_key_for_config);
+    # clients keep sending the raw key, so migration needs no reissue.
+    # Legacy plaintext entries still verify. Env format: JSON list
+    # (["sha256:...","..."]) or comma-separated.
+    ADMIN_API_KEYS: List[SecretStr] = Field(default=[], description="Static operator API keys; store as sha256:<digest> entries (legacy plaintext still accepted)")
     
     # Database
     # H1 (Integrity Fix Pack): NO default connection string — the old one
@@ -282,6 +285,25 @@ class Settings(BaseSettings):
         case_sensitive = True
         use_enum_values = True
     
+    @field_validator("ADMIN_API_KEYS", mode="before")
+    @classmethod
+    def parse_admin_api_keys(cls, v):
+        """Accept JSON list or comma-separated env value (both were
+        documented in .env.example history); list input passes through.
+        Anything else fails validation loudly at boot (fail closed —
+        never silently drop configured keys)."""
+        if isinstance(v, str):
+            text = v.strip()
+            if not text:
+                return []
+            if text.startswith("["):
+                parsed = json.loads(text)
+                if not isinstance(parsed, list):
+                    raise ValueError("ADMIN_API_KEYS JSON must be a list")
+                return parsed
+            return [part.strip() for part in text.split(",") if part.strip()]
+        return v
+
     @field_validator("CUDA_DEVICES", mode="before")
     @classmethod
     def parse_cuda_devices(cls, v):

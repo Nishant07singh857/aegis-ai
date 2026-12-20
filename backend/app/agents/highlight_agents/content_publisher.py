@@ -1,8 +1,19 @@
 # backend/app/agents/highlight_agents/content_publisher.py
 """
 AEGIS AI - Content Publisher
-Automatically publishes highlights to social media platforms.
-Handles formatting, scheduling, and cross-platform distribution.
+
+DORMANT — NEVER PUBLISHES (Phase 41, M-9). There is no platform
+client in this module: ``queue_publish`` only records in-memory
+jobs, and every job it creates carries
+``PublishStatus.NOT_IMPLEMENTED`` because nothing will ever send
+it anywhere. ``PublishStatus.PUBLISHED`` is never assigned.
+Do not wire this into the live path or present its queue as
+publishing without first building a real platform client
+(credentials + API spend are out of scope). The orchestrator
+deliberately does not construct it.
+
+The formatting helpers (title/description/hashtags per platform)
+are real and reusable by a future publisher.
 """
 
 import time
@@ -34,6 +45,9 @@ class PublishStatus(str, Enum):
     FAILED = "failed"
     SCHEDULED = "scheduled"
     CANCELLED = "cancelled"
+    # Phase 41 (M-9): the only status queue_publish ever assigns —
+    # no platform client exists, so no job can leave this process.
+    NOT_IMPLEMENTED = "not_implemented"
 
 @dataclass
 class PublishJob:
@@ -67,15 +81,15 @@ class PublishJob:
 
 class ContentPublisher(BaseAgent):
     """
-    Automatically publishes highlights to social media.
-    
-    Features:
-    - Multi-platform publishing
-    - Platform-specific formatting
-    - Optimal scheduling
-    - Hashtag optimization
-    - Performance tracking
-    - Rate limiting
+    Dormant highlight-publishing shell — never publishes (M-9).
+
+    There is no platform client: ``queue_publish`` only records
+    in-memory jobs with ``PublishStatus.NOT_IMPLEMENTED`` (see the
+    module header). What is real here is the platform-specific
+    formatting (title/description/hashtags) and compatibility
+    limits, reusable by a future publisher once a real client
+    exists. Scheduling, performance tracking, and rate limiting
+    are not implemented.
     """
     
     def __init__(self, config: AgentConfig, event_bus: EventBus):
@@ -112,8 +126,14 @@ class ContentPublisher(BaseAgent):
         platforms: List[Platform],
         scheduled_at: Optional[float] = None,
     ) -> List[str]:
-        """Queue a clip for publishing to multiple platforms"""
-        
+        """Record publish jobs in memory — nothing is ever published.
+
+        Phase 41 (M-9): there is no platform client, so every job
+        is created with ``PublishStatus.NOT_IMPLEMENTED`` (a
+        ``scheduled_at`` is recorded but never acted on). The
+        returned job ids identify those honest records only.
+        """
+
         job_ids = []
         clip_id = clip_data.get("clip_id", "")
         
@@ -134,15 +154,16 @@ class ContentPublisher(BaseAgent):
                 scheduled_at=scheduled_at,
             )
             
-            if scheduled_at:
-                job.status = PublishStatus.SCHEDULED
-            
+            # M-9: never QUEUED/SCHEDULED — no client will send this.
+            job.status = PublishStatus.NOT_IMPLEMENTED
+
             self.jobs[job.job_id] = job
             self.publish_queue.append(job)
             job_ids.append(job.job_id)
             
-            self._log.info(
-                f"Queued for {platform.value}: {clip_data.get('title', 'Untitled')}",
+            self._log.warning(
+                "ContentPublisher is dormant (M-9): job recorded as "
+                f"not_implemented, nothing will be sent to {platform.value}",
                 scheduled=scheduled_at is not None,
             )
         
@@ -153,7 +174,11 @@ class ContentPublisher(BaseAgent):
         clip_data: Dict[str, Any],
         min_excitement: float = 70.0,
     ) -> List[str]:
-        """Publish a clip to all compatible platforms if exciting enough"""
+        """Record not-implemented jobs for all compatible platforms.
+
+        Despite the historical name this publishes nothing (M-9);
+        see ``queue_publish``.
+        """
         
         excitement = clip_data.get("excitement_score", 0)
         

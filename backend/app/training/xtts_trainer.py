@@ -1,4 +1,17 @@
+"""
+AEGIS AI - XTTS Trainer (Phase 41, L-16 labelling)
+
+DORMANT / NOT WIRED: nothing in production imports XTTSTrainer.
+It is not a fabricator — ``prepare_dataset`` does real LJSpeech
+formatting (WAV slicing + metadata.csv) and ``train_model`` only
+logs the external TTS CLI instructions; it never trains or
+claims to have trained. Kept as an offline dataset-prep utility.
+Run manually with explicit paths:
+    python -m app.training.xtts_trainer <dataset_dir> <json_file> <output_dir>
+"""
+
 import os
+import sys
 import json
 import csv
 from pydub import AudioSegment
@@ -85,10 +98,14 @@ class XTTSTrainer:
         logger.info("================================================================")
 
 if __name__ == "__main__":
-    BASE_DIR = "/Users/nishantsingh/Downloads/aegis-ai-complete/backend/dataset"
-    JSON_FILE = os.path.join(BASE_DIR, "audio", "actual_match_02_commentary.json")
-    OUTPUT_DIR = os.path.join(BASE_DIR, "xtts_training_data")
-    
-    trainer = XTTSTrainer(dataset_dir=BASE_DIR, output_dir=OUTPUT_DIR)
-    trainer.prepare_dataset(JSON_FILE)
+    # L-16: no hardcoded developer-machine paths — explicit argv only.
+    if len(sys.argv) != 4:
+        print(
+            "usage: python -m app.training.xtts_trainer "
+            "<dataset_dir> <json_file> <output_dir>"
+        )
+        raise SystemExit(2)
+    dataset_dir, json_file, output_dir = sys.argv[1:4]
+    trainer = XTTSTrainer(dataset_dir=dataset_dir, output_dir=output_dir)
+    trainer.prepare_dataset(json_file)
     trainer.train_model()

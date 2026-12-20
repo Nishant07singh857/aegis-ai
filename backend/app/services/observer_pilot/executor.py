@@ -80,6 +80,7 @@ import structlog
 
 from .config import ExecutorConfig, TapCalibration
 from .rules import POVDecision
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.observer_pilot.executor")
 
@@ -423,7 +424,7 @@ class POVTapExecutor:
         except Exception as exc:
             self._log.warning(
                 "pov_device_resolver_failed", slot=slot_number,
-                source_id=source_id, error=str(exc)[:200],
+                source_id=source_id, error=scrub_db_error_text(exc)[:200],
             )
             serial = None
         if not serial:
@@ -521,7 +522,7 @@ class POVTapExecutor:
         except Exception as exc:
             self._log.warning(
                 "pov_frame_provider_failed", slot=slot_number,
-                source_id=source_id, error=str(exc)[:200],
+                source_id=source_id, error=scrub_db_error_text(exc)[:200],
             )
             return None
 
@@ -533,7 +534,7 @@ class POVTapExecutor:
             result = await _maybe_await(self.spectated_reader(_frame_image(frame)))
             return None if result is None else int(result)
         except Exception as exc:
-            self._log.warning("pov_spectated_reader_failed", error=str(exc)[:200])
+            self._log.warning("pov_spectated_reader_failed", error=scrub_db_error_text(exc)[:200])
             return None
 
     async def _verify_window(

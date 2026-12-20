@@ -25,6 +25,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.observer_pilot.roster")
 
@@ -107,7 +108,7 @@ class CachedRosterProvider:
             self.stats["refreshes"] += 1
         except Exception as exc:
             self.stats["refresh_failures"] += 1
-            logger.warning("roster_refresh_failed", error=str(exc)[:200])
+            logger.warning("roster_refresh_failed", error=scrub_db_error_text(exc)[:200])
         return self._cache
 
     def due_for_refresh(self, now: Optional[float] = None) -> bool:

@@ -79,7 +79,3 @@ def filter_profanity(text: str) -> FilterResult:
     except Exception as exc:  # never crash the commentary path
         logger.error("profanity filter failed; passing text through", error=str(exc))
         return FilterResult(text=text or "")
-
-
-def profanity_stats() -> dict:
-    return {"total_filtered_terms": _filter_hits, "wordlist_size": len(_ALL_TERMS)}

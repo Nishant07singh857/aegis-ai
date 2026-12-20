@@ -10,6 +10,7 @@ import hashlib
 from typing import Dict, Optional, Any
 from dataclasses import dataclass
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.utils.network")
 
@@ -69,7 +70,7 @@ class NetworkUtils:
                         logger.warning(f"HTTP {response.status} for {url}")
                         return None
         except Exception as e:
-            logger.error(f"HTTP GET failed: {e}")
+            logger.error(f"HTTP GET failed: {scrub_db_error_text(e)}")
             return None
     
     @staticmethod
@@ -98,7 +99,7 @@ class NetworkUtils:
                         logger.warning(f"HTTP {response.status} for {url}")
                         return None
         except Exception as e:
-            logger.error(f"HTTP POST failed: {e}")
+            logger.error(f"HTTP POST failed: {scrub_db_error_text(e)}")
             return None
 
 
@@ -153,7 +154,7 @@ class Downloader:
                         )
                         
             except Exception as e:
-                logger.warning(f"Download attempt {attempt + 1} failed: {e}")
+                logger.warning(f"Download attempt {attempt + 1} failed: {scrub_db_error_text(e)}")
                 if attempt < self.max_retries - 1:
                     await asyncio.sleep(2 ** attempt)
         

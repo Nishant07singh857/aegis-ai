@@ -9,6 +9,7 @@ from typing import Dict, List, Mapping, Optional, Any
 from dataclasses import dataclass, field
 from enum import Enum
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.analytics.points")
 
@@ -220,7 +221,7 @@ class PointsCalculator:
             else:
                 loop.create_task(coro)
         except Exception as exc:  # emission must never break scoring
-            self._log.warning("leaderboard_update_emit_failed", error=str(exc)[:200])
+            self._log.warning("leaderboard_update_emit_failed", error=scrub_db_error_text(exc)[:200])
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # TOURNAMENT-CONFIG WIRING
@@ -257,7 +258,7 @@ class PointsCalculator:
                 points_per_kill=self.points_per_kill,
             )
         except Exception as exc:
-            self._log.warning("failed to apply tournament points config", error=str(exc))
+            self._log.warning("failed to apply tournament points config", error=scrub_db_error_text(exc))
             self._apply_defaults("config parse failed")
 
     def _apply_defaults(self, reason: str) -> None:
@@ -309,7 +310,7 @@ class PointsCalculator:
             return active is not None
         except Exception as exc:
             self._log.warning(
-                "active-tournament lookup failed — using defaults", error=str(exc)
+                "active-tournament lookup failed — using defaults", error=scrub_db_error_text(exc)
             )
             self._apply_defaults("active-tournament lookup failed")
             return False

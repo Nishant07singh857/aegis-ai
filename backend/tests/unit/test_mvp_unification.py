@@ -193,6 +193,13 @@ class TestDemoEndpointsHonesty:
         assert data["is_demo"] is True
         # Demo teams carry no real damage → null, never kills-derived.
         assert data["damage"] is None
+        # L-4: per-player kills are team kills // 4 — an even-split
+        # estimate, labelled as such; demo data carries no roles, so
+        # role is null, never a hardcoded "Assaulter". The kills field
+        # itself stays for backward compatibility.
+        assert data["kills_source"] == "even_split_estimate"
+        assert data["role"] is None
+        assert isinstance(data["kills"], int)
         # Canonical score from per-player kills only: kills*5.
         assert data["mvp_score"] == pytest.approx(data["kills"] * 5)
 

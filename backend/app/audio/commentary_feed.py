@@ -44,6 +44,7 @@ from typing import Any, Deque, Dict, List, Optional
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
 from .mixer import default_audio_dir, get_audio_mixer
 
 logger = structlog.get_logger("aegis.audio.commentary_feed")
@@ -540,8 +541,9 @@ class CommentaryAudioFeed:
             return {"rendered": True, "language": other, "clip_id": clip_id,
                     "text": audio.text, "program_file": mux}
         except Exception as exc:
-            self._log.warning("dual-track render failed", error=str(exc))
-            return {"rendered": False, "language": other, "reason": str(exc)}
+            reason = scrub_db_error_text(exc)
+            self._log.warning("dual-track render failed", error=reason)
+            return {"rendered": False, "language": other, "reason": reason}
 
     def _mux_dual_track_file(
         self, wav_a: Path, lang_a: str, wav_b: Path, lang_b: str, seq: int

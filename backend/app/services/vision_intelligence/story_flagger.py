@@ -47,6 +47,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision_intelligence.story_flagger")
 
@@ -223,7 +224,7 @@ class StoryAutoFlagger:
             logger.warning(
                 "auto_flag_generation_failed",
                 story_type=story_type,
-                error=str(exc)[:200],
+                error=scrub_db_error_text(exc)[:200],
             )
             return None
         if not stories:
@@ -251,7 +252,7 @@ class StoryAutoFlagger:
                 logger.warning(
                     "auto_flag_trigger_failed",
                     story_type=story_type,
-                    error=str(exc)[:200],
+                    error=scrub_db_error_text(exc)[:200],
                 )
                 triggered = None
             if triggered:
@@ -277,7 +278,7 @@ class StoryAutoFlagger:
             try:
                 await self._publish(INSIGHT_EVENT_TYPE, dict(flag))
             except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("insight_publish_failed", error=str(exc)[:200])
+                logger.warning("insight_publish_failed", error=scrub_db_error_text(exc)[:200])
         logger.info(
             "story_auto_flagged",
             story_type=flag["story_type"],

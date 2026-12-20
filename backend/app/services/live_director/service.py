@@ -127,6 +127,7 @@ from .payoff import (
 )
 from .storyline import championship_gap_from_standings, compute_storyline
 from .zone_beat import decide_zone_beat, zone_pull_terms
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.live_director")
 
@@ -583,7 +584,7 @@ class LiveDirector:
                 )
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning(
-                    "clone_inactivity_release_failed", error=str(exc)[:200]
+                    "clone_inactivity_release_failed", error=scrub_db_error_text(exc)[:200]
                 )
                 return snapshot
             self._clone_grab_seen_at = None
@@ -2345,7 +2346,7 @@ class LiveDirector:
             )
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning(
-                "replay_candidate_publish_failed", error=str(exc)[:200]
+                "replay_candidate_publish_failed", error=scrub_db_error_text(exc)[:200]
             )
 
     async def _update_preview(
@@ -2376,7 +2377,7 @@ class LiveDirector:
         try:
             await self._director.update_preview(preview)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("preview_update_failed", error=str(exc)[:200])
+            logger.warning("preview_update_failed", error=scrub_db_error_text(exc)[:200])
 
     # ── decision log / status ────────────────────────────────────
 

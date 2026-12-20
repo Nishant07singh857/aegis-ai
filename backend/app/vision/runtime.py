@@ -83,6 +83,7 @@ from .detectors.loot_detector import LootDetector
 from .detectors.minimap_reader import MinimapReader
 from .detectors.utility_detector import UtilityDetector
 from .detectors.zone_detector import ZoneDetector
+from ..db.error_scrub import scrub_db_error_text
 
 log = structlog.get_logger("aegis.vision.runtime")
 
@@ -367,7 +368,7 @@ class VisionCaptureService:
             try:
                 await self._grabber.start_capture(self.SOURCE_ID)
             except Exception as exc:  # pragma: no cover - defensive
-                self._last_error = str(exc)[:300]
+                self._last_error = scrub_db_error_text(exc)[:300]
                 log.error("vision_capture_start_failed", error=self._last_error)
         self._running = True
         self._started_at = time.time()
@@ -379,7 +380,7 @@ class VisionCaptureService:
             try:
                 await self._feed_monitor.start()
             except Exception as exc:  # pragma: no cover - defensive
-                self._last_error = f"feed_monitor start: {exc}"[:300]
+                self._last_error = f"feed_monitor start: {scrub_db_error_text(exc)}"[:300]
                 log.error("vision_feed_monitor_start_failed",
                           error=self._last_error)
         log.info(
@@ -399,7 +400,7 @@ class VisionCaptureService:
                 await self._feed_monitor.stop()
             except Exception as exc:  # pragma: no cover - defensive
                 log.warning("vision_feed_monitor_stop_failed",
-                            error=str(exc)[:200])
+                            error=scrub_db_error_text(exc)[:200])
         if self._task is not None:
             self._task.cancel()
             try:
@@ -410,7 +411,7 @@ class VisionCaptureService:
         try:
             await self._grabber.stop_all()
         except Exception as exc:  # pragma: no cover - defensive
-            log.warning("vision_grabber_stop_failed", error=str(exc)[:200])
+            log.warning("vision_grabber_stop_failed", error=scrub_db_error_text(exc)[:200])
         try:
             self._pipeline.shutdown()
         except Exception:  # pragma: no cover - defensive
@@ -495,7 +496,7 @@ class VisionCaptureService:
                         # Ingest must never silently vanish AND must never
                         # kill the loop: record loudly, keep going.
                         self._ingest_errors += 1
-                        self._last_error = str(exc)[:300]
+                        self._last_error = scrub_db_error_text(exc)[:300]
                         log.error(
                             "vision_ingest_failed",
                             error=self._last_error,
@@ -504,7 +505,7 @@ class VisionCaptureService:
             except asyncio.CancelledError:
                 break
             except Exception as exc:  # the loop itself never dies
-                self._last_error = str(exc)[:300]
+                self._last_error = scrub_db_error_text(exc)[:300]
                 log.error("vision_loop_error", error=self._last_error)
             elapsed = time.perf_counter() - loop_start
             await asyncio.sleep(max(0.0, period - elapsed))
@@ -533,7 +534,7 @@ class VisionCaptureService:
             try:
                 event = schemas.NormalizedEvent(**dumped)
             except Exception as exc:
-                log.warning("vision_bad_killfeed_event", error=str(exc)[:200])
+                log.warning("vision_bad_killfeed_event", error=scrub_db_error_text(exc)[:200])
                 continue
             events.append(self._with_match_id(event))
 
@@ -545,7 +546,7 @@ class VisionCaptureService:
                     self._with_match_id(schemas.NormalizedEvent(**zone_dump))
                 )
             except Exception as exc:
-                log.warning("vision_bad_zone_event", error=str(exc)[:200])
+                log.warning("vision_bad_zone_event", error=scrub_db_error_text(exc)[:200])
 
         # --- alive count: change-only update -> ALIVE_COUNT event ---
         alive_change = _extra(self._alive.name).get("alive", {}).get("change")

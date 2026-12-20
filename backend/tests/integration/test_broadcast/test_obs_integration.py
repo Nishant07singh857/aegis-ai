@@ -668,6 +668,14 @@ class TestReplayController:
         assert clip_id is not None
         obs.set_current_scene.assert_awaited_once_with("Replay_Scene")
         assert controller.state == ReplayState.IDLE
+        # Phase 41: successful execution moves pending -> completed
+        # and the lifetime total counts the trigger (previously both
+        # counters stayed 0 forever and the clip stayed pending).
+        stats = controller.get_stats()
+        assert stats["total_replays"] == 1
+        assert stats["pending_replays"] == 0
+        assert stats["completed_replays"] == 1
+        assert controller._completed_replays[0].clip_id == clip_id
 
     @pytest.mark.asyncio
     async def test_trigger_replay_obs_error_returns_to_idle(self):
@@ -678,9 +686,15 @@ class TestReplayController:
             feed_id="feed_1", duration_seconds=0.01, slow_motion=1.0,
         )
         # The clip is still queued and an id returned; state recovers.
+        # Phase 41: a failed execution stays pending (not completed),
+        # but the lifetime total still counts the trigger.
         assert clip_id is not None
         assert len(controller._pending_replays) == 1
         assert controller.state == ReplayState.IDLE
+        stats = controller.get_stats()
+        assert stats["total_replays"] == 1
+        assert stats["pending_replays"] == 1
+        assert stats["completed_replays"] == 0
 
     @pytest.mark.asyncio
     async def test_auto_replay_below_threshold(self, replay_controller):
@@ -724,6 +738,52 @@ class TestReplayController:
             "buffer_feeds": 1,
             "buffer_durations": {"feed_1": 10.0},
         }
+
+    @pytest.mark.asyncio
+    async def test_total_replays_counts_triggers_without_obs(
+            self, replay_controller):
+        """Phase 41 counter fix: total counts every triggered clip.
+
+        With no OBS client nothing executes, so clips stay pending
+        and completed stays 0 — but total must still count them
+        (previously total was pinned at 0, i.e. pending > total).
+        A below-threshold auto-replay triggers nothing and must not
+        count.
+        """
+        await replay_controller.trigger_replay(feed_id="feed_1")
+        await replay_controller.trigger_replay(feed_id="feed_2")
+        assert await replay_controller.auto_replay_if_worthy(
+            50.0, "feed_1") is False
+        stats = replay_controller.get_stats()
+        assert stats["total_replays"] == 2
+        assert stats["pending_replays"] == 2
+        assert stats["completed_replays"] == 0
+
+    @pytest.mark.asyncio
+    async def test_completed_replays_capped_at_max_completed(self):
+        """Phase 41: completed history is bounded by _max_completed.
+
+        Three successful OBS executions with a cap of 2 keep only
+        the two most recent clips; total remains the lifetime count
+        (3), so total > pending + completed after trimming.
+        Sleep guard: 0.01 s at 1.0x per execution (~10 ms each).
+        """
+        obs = AsyncMock()
+        obs.set_current_scene = AsyncMock(return_value=True)
+        controller = ReplayController(obs_client=obs)
+        controller._max_completed = 2
+        for fight_id in ("first", "second", "third"):
+            await controller.trigger_replay(
+                feed_id="feed_1", duration_seconds=0.01,
+                slow_motion=1.0, fight_id=fight_id,
+            )
+        stats = controller.get_stats()
+        assert stats["total_replays"] == 3
+        assert stats["pending_replays"] == 0
+        assert stats["completed_replays"] == 2
+        assert [c.fight_id for c in controller._completed_replays] == [
+            "second", "third",
+        ]
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1143,7 +1203,10 @@ class TestBroadcastWorkflow:
         )
         assert clip_id is not None and clip_id.startswith("replay_")
         assert replay_controller.state == ReplayState.IDLE
-        assert len(replay_controller._pending_replays) == 1
+        # Phase 41: mock OBS execution succeeded, so the clip moved
+        # pending -> completed instead of staying pending forever.
+        assert len(replay_controller._pending_replays) == 0
+        assert len(replay_controller._completed_replays) == 1
         
         # Switch to match end
         await scene_manager.switch_to("Match End")
@@ -1162,7 +1225,9 @@ class TestBroadcastWorkflow:
         
         replay_stats = replay_controller.get_stats()
         assert replay_stats["state"] == "idle"
-        assert replay_stats["pending_replays"] == 1
+        assert replay_stats["total_replays"] == 1
+        assert replay_stats["pending_replays"] == 0
+        assert replay_stats["completed_replays"] == 1
         assert replay_stats["buffer_feeds"] == 1
         assert replay_stats["buffer_durations"] == {"feed_1": 10.0}
         

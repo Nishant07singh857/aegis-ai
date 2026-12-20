@@ -97,6 +97,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 logger = structlog.get_logger("aegis.replay.recorder")
 
 #: Per-feed honest states (exposed verbatim via status / API).
@@ -309,7 +311,7 @@ class ISORecorder:
                         try:
                             frame = self.frame_provider(feed_id)
                         except Exception as exc:  # one bad feed must not kill the loop
-                            logger.warning("iso_frame_provider_failed", feed=feed_id, error=str(exc)[:200])
+                            logger.warning("iso_frame_provider_failed", feed=feed_id, error=scrub_db_error_text(exc)[:200])
                             continue
                         if frame is None:
                             self._note_no_frame(feed_id)
@@ -390,7 +392,7 @@ class ISORecorder:
         return True
 
     def _on_write_failure(self, feed: _FeedState, exc: BaseException) -> bool:
-        feed.last_error = str(exc)[:300]
+        feed.last_error = scrub_db_error_text(exc)[:300]
         self._close_segment(feed, ended_at=feed.current.last_frame_ts if feed.current else None, proc_dead=True)
         if getattr(exc, "errno", None) == 28 or "no space" in str(exc).lower():
             feed.state = STATE_DISK_FULL_PAUSED

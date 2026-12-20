@@ -13,10 +13,9 @@ Canonical PRD formula (the ONLY MVP definition in the codebase):
   API serves it (``rating`` / ``mvp_score``); the standings MVP board
   sorts by it. No other module may define an MVP score.
 * Honesty rules: a stat the feed has not delivered contributes 0 and is
-  never estimated. In particular damage is taken exactly as recorded
-  (agent HP-drop accounting, see ``team_tracker.update_player_hp`` /
-  ``record_kill``); a missing/``None`` damage contributes 0 to the score
-  while the API still reports the damage itself as ``null`` ("—").
+  never estimated. In particular damage contributes only if a producer
+  ever records it — today no live path does (``live_stats`` persists
+  NULL), so ``None`` → 0 in score, ``null`` in the API ("—").
 * ``clutches`` means clutches WON. Sources: an explicit ``clutches`` key,
   else ``clutch_wins``. ``clutch_attempts`` alone is NOT a clutch and is
   never counted. Headshots come from ``match_player_stats.headshots``
@@ -135,17 +134,6 @@ class MVPCategory(str, Enum):
     FAN_FAVORITE = "fan_favorite"        # Fan-voted
     RISING_STAR = "rising_star"          # New talent
     BEST_UTILITY = "best_utility"        # Best grenade/smoke usage
-
-class PerformanceWeight(str, Enum):
-    """Weight categories for MVP calculation"""
-    KILLS = "kills"
-    DAMAGE = "damage"
-    SURVIVAL = "survival"
-    UTILITY = "utility"
-    CLUTCH = "clutch"
-    TEAMWORK = "teamwork"
-    CONSISTENCY = "consistency"
-    IMPACT = "impact"
 
 @dataclass
 class MVPResult:

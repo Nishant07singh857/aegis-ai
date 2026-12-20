@@ -1,8 +1,36 @@
 # backend/app/broadcast/replay_controller.py
 """
 AEGIS AI - Replay Controller
-Manages instant replays, multi-angle replay selection,
-slow-motion timing, and replay export for OBS.
+
+DORMANT (Phase 41 Batch 2): zero production callers — production
+replay is app/production/replay_controller.py (wired in
+app/production/obs_manager.py). This module is kept importable for
+its tests/demo only; do not wire it into production. Deletion is
+M-8/M-10 territory, not done here.
+
+Counter semantics (fixed Phase 41 — previously _total_replays and
+_completed_replays were never written after __init__, so get_stats()
+reported total=0/completed=0 forever while pending grew):
+- total_replays: lifetime count of clips triggered (queued),
+  counted at trigger time regardless of OBS outcome — unlike
+  RecordingManager._total_recordings, which increments only after
+  OBS confirms the recording actually started.
+- pending_replays: triggered clips not yet successfully executed
+  via OBS (includes every clip when obs_client is None, and clips
+  whose OBS execution raised).
+- completed_replays: bounded history (last _max_completed) of clips
+  whose OBS execution finished; a clip moves pending -> completed
+  only on successful execution, so total may exceed
+  pending + completed once the completed history is trimmed.
+
+Known dormant quirks, documented not fixed (fixing them would mean
+building the aspirational queue/export API this module never had):
+- No queue drain: pending clips are never played later; with no OBS
+  client they stay pending forever.
+- trigger_replay while PLAYING logs "queueing" but, given an OBS
+  client, executes immediately anyway.
+- ReplayState.BUFFERING / EXPORTING are never entered, and
+  ReplayClip.excitement_score is never populated.
 """
 
 import asyncio
@@ -11,6 +39,7 @@ from typing import Optional, Dict, Any, List
 from dataclasses import dataclass, field
 from enum import Enum
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.broadcast.replay")
 
@@ -38,14 +67,13 @@ class ReplayClip:
 
 class ReplayController:
     """
-    Manages professional esports-style instant replays.
+    Dormant instant-replay controller (see module docstring).
 
-    Features:
-    - Rolling replay buffer (last N seconds per feed)
-    - Multi-angle replay selection
-    - Slow-motion timing
-    - Clutch moment detection
-    - OBS scene integration
+    Actually implemented: rolling per-feed frame-timestamp buffer
+    (last 30 s), trigger/auto-trigger queueing of ReplayClips, and
+    inline OBS scene switch + timed playback when an OBS client is
+    given. Multi-angle selection, clutch detection, and export were
+    never implemented here.
     """
 
     def __init__(self, obs_client=None):
@@ -132,6 +160,10 @@ class ReplayController:
         )
 
         self._pending_replays.append(clip)
+        # Lifetime triggered count (see module docstring). Counted at
+        # queue time, before OBS execution, so total >= pending holds
+        # even with no OBS client or a failed execution.
+        self._total_replays += 1
         self._log.info(
             "Replay triggered",
             clip_id=clip_id,
@@ -161,11 +193,20 @@ class ReplayController:
             )
             await asyncio.sleep(min(play_duration, 15.0))  # Cap at 15s
 
+            # Successful execution: move pending -> completed, keeping
+            # only the last _max_completed clips as history. On the
+            # exception path below the clip stays pending instead.
+            if clip in self._pending_replays:
+                self._pending_replays.remove(clip)
+            self._completed_replays.append(clip)
+            while len(self._completed_replays) > self._max_completed:
+                self._completed_replays.pop(0)
+
             self.state = ReplayState.IDLE
             self._log.info("Replay complete", clip_id=clip.clip_id)
 
         except Exception as e:
-            self._log.error(f"OBS replay error: {e}")
+            self._log.error(f"OBS replay error: {scrub_db_error_text(e)}")
             self.state = ReplayState.IDLE
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

@@ -35,6 +35,7 @@ from app.db.models.match_event import MatchEvent
 from app.db.models.player import Player
 from app.db.models.story import Story, StorySetting
 from app.db.models.team import Team
+from ....db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.api.stories")
 
@@ -578,7 +579,7 @@ class StoryService:
                     source="story_service",
                 )
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("story event-bus publish failed", error=str(exc))
+            logger.warning("story event-bus publish failed", error=scrub_db_error_text(exc))
 
     async def trigger(
         self,

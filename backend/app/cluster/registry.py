@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from app.config import settings
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.cluster.registry")
 
@@ -187,7 +188,7 @@ class NodeRegistry:
         try:
             return max(0, int(self._agent_count_provider()))
         except Exception as exc:  # a provider bug must never kill heartbeats
-            logger.warning("agent_count_provider failed", error=str(exc))
+            logger.warning("agent_count_provider failed", error=scrub_db_error_text(exc))
             return 0
 
     def _hash_fields(self) -> Dict[str, str]:
@@ -234,7 +235,7 @@ class NodeRegistry:
                 "Redis unreachable — node registry running STANDALONE; "
                 "cluster view will show only this node",
                 redis_url=self._redis_url_for_log(),
-                error=str(exc),
+                error=scrub_db_error_text(exc),
             )
             return
 
@@ -293,7 +294,7 @@ class NodeRegistry:
             if self._redis_ok:
                 logger.warning(
                     "Node heartbeat failed — continuing, will retry",
-                    error=str(exc),
+                    error=scrub_db_error_text(exc),
                 )
             self._redis_ok = False
             self._standalone = True
@@ -340,7 +341,7 @@ class NodeRegistry:
                 fields = await self._redis.hgetall(key)
                 entries.append(build_node_entry(node_id, fields, now))
         except Exception as exc:
-            logger.warning("Cluster read failed — falling back to standalone view", error=str(exc))
+            logger.warning("Cluster read failed — falling back to standalone view", error=scrub_db_error_text(exc))
             self._redis_ok = False
             self._standalone = True
             return [self._standalone_entry(now)]

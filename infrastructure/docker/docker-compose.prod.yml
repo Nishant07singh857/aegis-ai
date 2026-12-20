@@ -9,6 +9,15 @@
 #   export SECRET_KEY='<strong-random-secret>'
 #   docker compose -f infrastructure/docker/docker-compose.prod.yml up -d --build
 #
+# Trained vision model: the host model directory is bind-mounted READ-ONLY
+# at /app/models (default: ../../backend/models relative to this file;
+# override with AEGIS_MODEL_HOST_DIR=/opt/aegis/models) and
+# VISION_MODEL_PATH defaults to /app/models/best.onnx. The 107 MB model is
+# deliberately NOT baked into the image. If best.onnx is absent the backend
+# logs "no_trained_model" and runs the heuristic OCR fallback — a supported
+# configuration, not a crash (see docs/VISION_MODEL.md). Override the
+# container-side filename with VISION_MODEL_PATH in the environment.
+#
 # Frontend is served on localhost:3000. Put it behind TLS (nginx/traefik) and
 # set NEXT_PUBLIC_API_URL to the public API origin at build time:
 #
@@ -53,7 +62,14 @@ services:
       context: ../..
       dockerfile: backend/Dockerfile
     restart: unless-stopped
+    volumes:
+      # Trained ONNX model(s), read-only — never baked into the image.
+      - ${AEGIS_MODEL_HOST_DIR:-../../backend/models}:/app/models:ro
     environment:
+      # Container-side model path (see header). Missing file → honest
+      # heuristic fallback, logged as "no_trained_model".
+      VISION_MODEL_PATH: ${VISION_MODEL_PATH:-/app/models/best.onnx}
+      AEGIS_MODEL_DIR: /app/models
       DATABASE_URL: postgresql+asyncpg://aegis:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the environment}@postgres:5432/aegis
       REDIS_URL: redis://redis:6379/0
       ENVIRONMENT: production

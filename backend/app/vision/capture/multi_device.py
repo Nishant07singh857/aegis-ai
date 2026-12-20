@@ -49,6 +49,7 @@ from .frame_grabber import (
     SourceState,
     StreamConfig,
 )
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.multi_device")
 
@@ -241,7 +242,7 @@ class MultiDeviceCaptureManager:
             try:
                 await listener(message)
             except Exception as exc:  # a dead listener must not kill capture
-                self._log.warning(f"broadcast listener failed: {exc}")
+                self._log.warning(f"broadcast listener failed: {scrub_db_error_text(exc)}")
 
     @staticmethod
     def _utcnow_iso() -> str:
@@ -494,7 +495,7 @@ class MultiDeviceCaptureManager:
         try:
             labels = await self._label_provider()
         except Exception as exc:
-            self._log.error(f"label provider failed: {exc}")
+            self._log.error(f"label provider failed: {scrub_db_error_text(exc)}")
             return {}
         updated: Dict[int, str] = {}
         async with self._lock:
@@ -752,7 +753,7 @@ class MultiDeviceCaptureManager:
                 except asyncio.CancelledError:
                     break
                 except Exception as exc:
-                    self._log.error(f"supervisor tick failed: {exc}")
+                    self._log.error(f"supervisor tick failed: {scrub_db_error_text(exc)}")
                 await asyncio.sleep(self.supervisor_interval_s)
         finally:
             self._log.info("supervisor loop stopped")

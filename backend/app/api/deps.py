@@ -12,9 +12,14 @@ Phase 1 auth model (honest and minimal):
         returns a JWT (created by SecurityManager.create_access_token,
         HS256, ACCESS_TOKEN_EXPIRE_MINUTES expiry).
       - ADMIN_API_KEYS → headless/service auth via the X-API-Key header
-        (settings.API_KEY_HEADER). Compared with secrets.compare_digest.
-        Static-allowlist keys are dev/demo grade; a hashed store belongs in
-        the DB-backed auth that replaces this in Phase 2.
+        (settings.API_KEY_HEADER). Phase 41 (L-11): entries are
+        ``SecretStr`` (masked in repr/serialization) and SHOULD be stored
+        hashed at rest as ``sha256:<hex digest of the raw key>`` — clients
+        keep sending the same raw key, so migrating an entry needs no
+        reissue (``hash_api_key_for_config`` produces the entry form).
+        Legacy plaintext entries still verify (migration-safe, never a
+        silent break) but are compared digest-to-digest; malformed
+        ``sha256:`` entries never match (fail closed).
   * Phase 36 (N-4): static keys are revoked PERSISTENTLY through
     ``revoke_api_key_persistent`` — the key's SHA-256 digest is
     written to the ``revoked_api_key`` table (migration 018) AND to
@@ -116,6 +121,7 @@ import hashlib
 import logging
 import secrets
 import threading
+import time
 from typing import Optional
 
 from fastapi import Depends, Header, HTTPException, WebSocket, status
@@ -125,7 +131,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..config import settings
 from ..core.security import VALID_ROLES, security_manager, TokenPayload
-from ..db.base import AsyncSessionLocal, _scrubbed_exc_info
+from ..db.base import AsyncSessionLocal, _scrubbed_traceback
 from ..db.error_scrub import scrub_db_error_text
 from ..db.models.enums import UserRole
 from ..db.models.revoked_api_key import RevokedApiKey
@@ -149,6 +155,65 @@ def _hash_api_key(raw_key: str) -> str:
     """SHA-256 digest of a raw API key (hex). Only digests are ever stored
     in the revocation registry; a raw key value is never retained."""
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+#: Phase 41 (L-11) — hashed-at-rest config form for ADMIN_API_KEYS.
+API_KEY_HASH_PREFIX = "sha256:"
+
+
+def hash_api_key_for_config(raw_key: str) -> str:
+    """Config-entry form of a raw API key: ``sha256:<hex digest>``.
+
+    Migration path (no reissue, no client change): replace each
+    plaintext ADMIN_API_KEYS entry with this value; clients keep
+    presenting the same raw key and ``_verify_api_key`` hashes it for
+    comparison. The raw key then exists only on the client, never in
+    server config / settings repr / process memory beyond the request.
+    """
+    return API_KEY_HASH_PREFIX + _hash_api_key(raw_key)
+
+
+def _configured_entry_value(entry) -> str:
+    """Unwrap a configured ADMIN_API_KEYS entry (SecretStr in production
+    settings; plain str tolerated for tests / legacy monkeypatching)."""
+    getter = getattr(entry, "get_secret_value", None)
+    if callable(getter):
+        return getter() or ""
+    return entry if isinstance(entry, str) else ""
+
+
+def _configured_key_matches(raw_key: str) -> bool:
+    """True when ``raw_key`` matches a configured ADMIN_API_KEYS entry.
+
+    Digest-to-digest, constant-time per entry, and every entry is
+    checked (no early exit) so timing does not reveal which entry
+    matched. Hashed entries (``sha256:<64 hex>``) compare against the
+    presented key's digest; legacy plaintext entries are hashed first
+    and compared the same way. A malformed ``sha256:`` entry (wrong
+    length / non-hex) can never match — fail closed, never fall back
+    to treating it as a plaintext key.
+    """
+    if not raw_key:
+        return False
+    presented = _hash_api_key(raw_key)
+    matched = False
+    for entry in settings.ADMIN_API_KEYS or []:
+        value = _configured_entry_value(entry).strip()
+        if not value:
+            continue
+        if value.lower().startswith(API_KEY_HASH_PREFIX):
+            digest = value[len(API_KEY_HASH_PREFIX):].strip().lower()
+            if len(digest) != 64 or any(
+                c not in "0123456789abcdef" for c in digest
+            ):
+                continue  # malformed hashed entry: never matches
+            matched = secrets.compare_digest(presented, digest) or matched
+        else:
+            matched = (
+                secrets.compare_digest(presented, _hash_api_key(value))
+                or matched
+            )
+    return matched
 
 
 #: Phase 35 (M-4) — runtime revocation registry for static ADMIN_API_KEYS.
@@ -186,10 +251,7 @@ def revoke_api_key(raw_key: str) -> bool:
     if not raw_key:
         return False
     digest = _hash_api_key(raw_key)
-    was_configured = any(
-        secrets.compare_digest(raw_key, allowed)
-        for allowed in settings.ADMIN_API_KEYS
-    )
+    was_configured = _configured_key_matches(raw_key)
     with _REVOKED_API_KEY_LOCK:
         _REVOKED_API_KEY_HASHES.add(digest)
     logger.warning(
@@ -234,16 +296,18 @@ async def seed_revoked_api_key_cache(session_factory=None) -> int:
     except Exception as e:
         # Phase 36 QA fix (P6): NEVER log the raw exception here — a
         # DB driver message can echo the connection URL (and its
-        # password) verbatim. W1 pattern (db/base.py): scrubbed text
-        # in the message plus a scrubbed exc_info tuple, so the
-        # traceback's final line cannot leak it either.
+        # password) verbatim. W1 pattern (db/base.py), hardened
+        # Phase 41: scrubbed text in the message plus the scrubbed
+        # traceback TEXT (never exc_info — a locals-printing
+        # renderer would leak frame locals from the frames).
         logger.warning(
             "Could not load revoked API keys from the database; "
             "pre-restart revocations are NOT enforced by this process "
             "until the database is reachable and the cache is re-seeded. "
             "In-memory revocations still apply. "
-            f"(DB error: {scrub_db_error_text(e, secrets=[settings.DATABASE_URL])})",
-            exc_info=_scrubbed_exc_info(e),
+            "(DB error: %s)\n%s",
+            scrub_db_error_text(e, secrets=[settings.DATABASE_URL]),
+            _scrubbed_traceback(e),
         )
         return 0
     with _REVOKED_API_KEY_LOCK:
@@ -315,10 +379,7 @@ async def revoke_api_key_persistent(
             "already_revoked": False,
         }
     digest = _hash_api_key(raw_key)
-    was_configured = any(
-        secrets.compare_digest(raw_key, allowed)
-        for allowed in settings.ADMIN_API_KEYS
-    )
+    was_configured = _configured_key_matches(raw_key)
 
     persisted = False
     already_revoked = False  # True only when a DB row already existed.
@@ -358,14 +419,16 @@ async def revoke_api_key_persistent(
         # still revoked in-memory below, so the running process is
         # protected — but the revocation will NOT survive a restart.
         # Logged loudly; the caller must surface persisted=False.
-        # Phase 36 QA fix (P7): scrubbed surrogate, same as the seed
-        # path — the raw driver message must never reach the log.
+        # Phase 36 QA fix (P7): scrubbed traceback text, same as
+        # the seed path — the raw driver message must never reach
+        # the log, and no frames are handed to the renderer.
         logger.warning(
             "Persistent API-key revocation FAILED to write the DB row "
             "(revocation applies in-memory only for this process; "
             "remove the key from ADMIN_API_KEYS for permanence). "
-            f"(DB error: {scrub_db_error_text(e, secrets=[settings.DATABASE_URL])})",
-            exc_info=_scrubbed_exc_info(e),
+            "(DB error: %s)\n%s",
+            scrub_db_error_text(e, secrets=[settings.DATABASE_URL]),
+            _scrubbed_traceback(e),
         )
         persisted = False
         if session is not None:
@@ -422,14 +485,13 @@ def _verify_api_key(raw_key: str) -> bool:
         return False
     if is_api_key_revoked(raw_key):
         return False
-    return any(
-        secrets.compare_digest(raw_key, allowed)
-        for allowed in settings.ADMIN_API_KEYS
-    )
+    return _configured_key_matches(raw_key)
 
 
 def _auth_is_configured() -> bool:
-    return bool(settings.ADMIN_PASSWORD) or bool(settings.ADMIN_API_KEYS)
+    return bool(settings.ADMIN_API_KEYS) or (
+        bool(settings.ADMIN_PASSWORD) and not operator_login_disabled()
+    )
 
 
 def authenticate_token_or_key(
@@ -453,6 +515,13 @@ def authenticate_token_or_key(
     if bearer and bearer.credentials:
         payload = security_manager.decode_token(bearer.credentials)
         if payload and payload.user_id:
+            if is_operator_principal(payload) and operator_login_disabled():
+                # Kill-switch: operator JWTs revoked at once — including
+                # seeded DB-admin tokens (username/email claim in the
+                # identity set), not just user_id "operator". The
+                # X-API-Key break-glass below is a separate path and is
+                # deliberately unaffected.
+                return None
             return payload
     if api_key and _verify_api_key(api_key):
         return ADMIN_PRINCIPAL
@@ -462,9 +531,154 @@ def authenticate_token_or_key(
 #: user_id of the configured operator principal (Phase 1 ADMIN_USERNAME /
 #: ADMIN_PASSWORD login in app/main.py). That account is NOT a DB user —
 #: it exists only in settings — so the DB kill-switch (which is scoped to
-#: DB accounts, per-tournament) has no row to check for it. Disabling the
-#: operator means unsetting ADMIN_PASSWORD, not a DB flag flip.
+#: DB accounts, per-tournament) has no row to check for it.
+#: Phase 41 (M-2): the operator now has BOTH controls the DB users have:
+#:   * lockout — OPERATOR_LOCKOUT_THRESHOLD consecutive failed operator
+#:     credential attempts lock operator login for
+#:     OPERATOR_LOCKOUT_DURATION_SECONDS (mirrors the DB policy in
+#:     app/main.py LOCKOUT_THRESHOLD / LOCKOUT_DURATION_SECONDS: 5/900s;
+#:     keep the two in step). In-process state (the operator has no DB
+#:     row): a restart clears it, which is acceptable — restart requires
+#:     host access, and the 5/min login rate limit still applies.
+#:     Only attempts naming an operator identity count (spamming random
+#:     usernames cannot lock the operator out); a correct password is
+#:     rejected while locked; attempts while locked do NOT extend the
+#:     lock (fixed expiry, same as DB); success resets the counter.
+#:   * kill-switch — settings.OPERATOR_LOGIN_DISABLED=True disables
+#:     operator password login AND immediately revokes already-issued
+#:     operator JWTs on REST + WS (checked per request/action, and
+#:     broadcast fan-out closes operator sockets). Static ADMIN_API_KEYS
+#:     remain as break-glass service auth (revoke those separately).
+#:     Unsetting ADMIN_PASSWORD also still disables login.
+#: Phase 41 QA round 2 (seeded-admin alias bypass): the operator
+#: credential and the seeded first DB admin share ADMIN_PASSWORD, and
+#: DB auth matches email OR username case-insensitively
+#: (``_authenticate_db_user`` in app/main.py). Gating only
+#: ADMIN_USERNAME therefore left the seeded admin reachable under
+#: lockout / kill-switch via ADMIN_EMAIL or its derived DB username,
+#: and each alias carried its own failure counter (guess-budget
+#: doubling). Every operator gate — login pre-check, lockout counting,
+#: JWT revocation — now uses the full normalized identity set
+#: {ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username} via
+#: ``operator_identity_set()`` / ``is_operator_identity()`` below.
+#: Honest residual: if the derived username collided at seed time the
+#: seeded row is ``<derived>-N`` (suffix loop in ``_seed_first_admin``),
+#: which the login gate cannot know without a DB lookup; the email
+#: JWT claim still revokes that account's tokens under the
+#: kill-switch, and its DB lockout still applies to password guesses.
 OPERATOR_USER_ID = "operator"
+
+OPERATOR_LOCKOUT_THRESHOLD = 5
+OPERATOR_LOCKOUT_DURATION_SECONDS = 900  # 15 minutes, mirrors DB policy
+
+_OPERATOR_LOCK = threading.Lock()
+_operator_failed_attempts = 0
+_operator_locked_until = 0.0  # time.monotonic() deadline; 0 = unlocked
+
+
+def operator_login_disabled() -> bool:
+    """Operator kill-switch (settings.OPERATOR_LOGIN_DISABLED)."""
+    return bool(getattr(settings, "OPERATOR_LOGIN_DISABLED", False))
+
+
+def _normalize_identity(identity) -> str:
+    """DB-auth identity normalization (``_authenticate_db_user``)."""
+    return (identity or "").strip().lower() if isinstance(identity, str) else ""
+
+
+def seeded_admin_username(email=None) -> Optional[str]:
+    """DB username ``_seed_first_admin`` derives from ADMIN_EMAIL.
+
+    Replicates that derivation EXACTLY (app/main.py imports this so the
+    two can never drift): email strip().lower(), local part filtered to
+    alphanumerics / ``-`` / ``_``, truncated to 100 chars, ``"admin"``
+    when nothing survives. Returns None when no email is configured
+    (seeding never runs, so no derived identity exists to gate). The
+    seed-time collision suffix (``<derived>-2`` …) is NOT included —
+    see the residual note above OPERATOR_USER_ID.
+    """
+    normalized = _normalize_identity(
+        settings.ADMIN_EMAIL if email is None else email
+    )
+    if not normalized:
+        return None
+    return "".join(
+        c for c in normalized.split("@")[0] if c.isalnum() or c in "-_"
+    )[:100] or "admin"
+
+
+def operator_identity_set() -> frozenset:
+    """Full normalized operator/seeded-admin identity set.
+
+    {ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username}, each
+    strip().lower()-normalized, empties dropped. These are every name
+    DB auth would match against the seeded admin row (email OR
+    username) plus the settings operator name, all sharing
+    ADMIN_PASSWORD — so lockout, kill-switch and JWT revocation must
+    treat them as ONE identity.
+    """
+    identities = {
+        _normalize_identity(settings.ADMIN_USERNAME),
+        _normalize_identity(getattr(settings, "ADMIN_EMAIL", None)),
+        seeded_admin_username() or "",
+    }
+    identities.discard("")
+    return frozenset(identities)
+
+
+def is_operator_identity(identity) -> bool:
+    """True when ``identity`` names the operator / seeded admin under
+    DB-auth normalization (case/whitespace variants included)."""
+    normalized = _normalize_identity(identity)
+    return bool(normalized) and normalized in operator_identity_set()
+
+
+def is_operator_principal(payload) -> bool:
+    """True when a decoded JWT belongs to the operator / seeded admin:
+    the settings operator (user_id ``"operator"``) or a DB-admin token
+    whose username/email claim is in the identity set. Legacy tokens
+    without an email claim are caught by the username claim."""
+    if payload is None:
+        return False
+    if getattr(payload, "user_id", None) == OPERATOR_USER_ID:
+        return True
+    return is_operator_identity(getattr(payload, "username", None)) or (
+        is_operator_identity(getattr(payload, "email", None))
+    )
+
+
+def operator_lockout_remaining() -> int:
+    """Seconds until operator login unlocks; 0 when not locked.
+
+    Expired locks clear the failure counter here so one post-expiry
+    typo does not instantly re-lock (same rule as the DB path).
+    """
+    global _operator_failed_attempts, _operator_locked_until
+    with _OPERATOR_LOCK:
+        if not _operator_locked_until:
+            return 0
+        remaining = _operator_locked_until - time.monotonic()
+        if remaining <= 0:
+            _operator_locked_until = 0.0
+            _operator_failed_attempts = 0
+            return 0
+        return int(remaining) + 1
+
+
+def reset_operator_lockout() -> None:
+    """Clear operator lockout state after a successful login under ANY
+    operator identity (settings credential or seeded DB admin alias),
+    so failures banked against one alias do not linger after the
+    legitimate owner signs in through another."""
+    global _operator_failed_attempts, _operator_locked_until
+    with _OPERATOR_LOCK:
+        _operator_failed_attempts = 0
+        _operator_locked_until = 0.0
+
+
+def reset_operator_lockout_for_tests() -> None:
+    """TEST SUPPORT ONLY — clear operator lockout state."""
+    reset_operator_lockout()
 
 
 async def _db_user_is_active(user_id: str) -> Optional[bool]:
@@ -504,6 +718,15 @@ async def authenticate_checked(
         # already consulted the Phase 35 runtime revocation registry, so
         # a revoked static key never reaches this return.
         return payload  # X-API-Key path: unchanged, no DB check.
+    if is_operator_principal(payload) and operator_login_disabled():
+        # Phase 41 (M-2) kill-switch: disabled operator = revoked JWT,
+        # seeded DB-admin tokens included (username/email claim).
+        # authenticate_token_or_key already rejects these; repeated
+        # here so this wrapper stays correct on its own. With the
+        # kill-switch OFF a DB-admin token still goes through the
+        # is_active check below (deactivation must keep revoking it);
+        # only the settings operator (no DB row) skips that check.
+        return None
     if payload.user_id == OPERATOR_USER_ID:
         return payload
     try:
@@ -511,14 +734,16 @@ async def authenticate_checked(
     except Exception as e:
         # Phase 37 (N-1): the DB lookup can fail with a driver error
         # whose message embeds the DATABASE_URL — scrub both the
-        # message and the traceback's final line (W1 pattern, same
-        # as the seed/revoke paths in this file), never exc_info=True
-        # on the raw exception. Fail closed, unchanged.
+        # message and the traceback (W1 pattern, same as the
+        # seed/revoke paths in this file), logging scrubbed
+        # traceback text, never exc_info (Phase 41: frames leak
+        # locals via locals-printing renderers). Fail closed.
         logger.warning(
             "is_active check failed for user_id=%s; failing closed "
-            f"(DB error: {scrub_db_error_text(e, secrets=[settings.DATABASE_URL])})",
+            "(DB error: %s)\n%s",
             payload.user_id,
-            exc_info=_scrubbed_exc_info(e),
+            scrub_db_error_text(e, secrets=[settings.DATABASE_URL]),
+            _scrubbed_traceback(e),
         )
         return None
     if is_active is not True:
@@ -665,16 +890,6 @@ require_admin = require_role("admin")
 # callers on the still-public read endpoints — are unaffected (scope None).
 
 
-async def get_current_team_id(
-    user: Optional[TokenPayload] = Depends(get_optional_user),
-) -> Optional[str]:
-    """Return the authenticated principal's ``team_id`` JWT claim, or None.
-
-    Never raises: anonymous callers simply have no team scope.
-    """
-    return user.team_id if user is not None else None
-
-
 async def require_team_scope(
     user: Optional[TokenPayload] = Depends(get_optional_user),
 ) -> Optional[str]:
@@ -746,6 +961,12 @@ async def authenticate_websocket(
         return None
     payload = security_manager.decode_token(credential)
     if payload and payload.user_id:
+        if is_operator_principal(payload) and operator_login_disabled():
+            # Kill-switch revokes seeded DB-admin JWTs too (username/
+            # email claim in the identity set), not just the settings
+            # operator. Kill-switch off: DB-admin tokens still get the
+            # is_active check below; only "operator" skips it.
+            return None
         if payload.user_id == OPERATOR_USER_ID:
             return payload
         try:
@@ -753,12 +974,14 @@ async def authenticate_websocket(
         except Exception as e:
             # Phase 37 (N-1): same scrub as the REST is_active check
             # above — a driver error message can embed the
-            # DATABASE_URL; never exc_info=True on the raw exception.
+            # DATABASE_URL; scrubbed traceback text, never exc_info
+            # (Phase 41: frames leak locals via some renderers).
             logger.warning(
                 "WS is_active check failed for user_id=%s; failing closed "
-                f"(DB error: {scrub_db_error_text(e, secrets=[settings.DATABASE_URL])})",
+                "(DB error: %s)\n%s",
                 payload.user_id,
-                exc_info=_scrubbed_exc_info(e),
+                scrub_db_error_text(e, secrets=[settings.DATABASE_URL]),
+                _scrubbed_traceback(e),
             )
             return None
         if is_active is not True:
@@ -777,13 +1000,53 @@ def verify_admin_login(username: str, password: str) -> bool:
     """
     Check operator login credentials against settings.
 
-    Returns False when password login is not configured (ADMIN_PASSWORD unset)
-    — the login endpoint then reports 503 instead of letting anyone in.
+    Returns False when password login is not configured (ADMIN_PASSWORD
+    unset) or the operator kill-switch is on — fail closed either way.
+    Phase 41 (M-2) lockout: consecutive failures naming ANY operator
+    identity (ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username —
+    case/whitespace variants included, see ``operator_identity_set``)
+    lock operator login for OPERATOR_LOCKOUT_DURATION_SECONDS after
+    OPERATOR_LOCKOUT_THRESHOLD attempts (mirrors the DB-user policy);
+    while locked even the correct password is rejected and attempts do
+    not extend the lock. Counting every alias against the ONE operator
+    counter closes the guess-budget doubling where each alias (and the
+    DB counter) granted its own fresh set of guesses at the shared
+    ADMIN_PASSWORD. A successful login through any alias resets the
+    counter (here for the settings credential; app/main.py login does
+    it for the seeded DB admin).
     """
-    if not settings.ADMIN_PASSWORD:
+    global _operator_failed_attempts, _operator_locked_until
+    if not settings.ADMIN_PASSWORD or operator_login_disabled():
+        return False
+    if operator_lockout_remaining() > 0:
+        logger.warning("Operator login rejected: account locked")
         return False
     expected_user = settings.ADMIN_USERNAME or ""
     expected_pw = settings.ADMIN_PASSWORD.get_secret_value()
-    return secrets.compare_digest(username, expected_user) and secrets.compare_digest(
-        password, expected_pw
-    )
+    # Evaluate BOTH compares unconditionally (no username short-circuit
+    # timing signal), then decide.
+    user_ok = secrets.compare_digest(username or "", expected_user)
+    pw_ok = secrets.compare_digest(password or "", expected_pw)
+    if user_ok and pw_ok:
+        reset_operator_lockout()
+        return True
+    if is_operator_identity(username):
+        # A failed attempt against the operator credential itself,
+        # under any of its aliases (exact name, case/whitespace
+        # variant, ADMIN_EMAIL, seeded derived username). All share
+        # ADMIN_PASSWORD, so all count against the one lockout —
+        # otherwise each alias would grant a fresh guess budget via
+        # the DB fallback. Attempts naming anyone else do not count:
+        # they are not operator credential guesses and must not lock
+        # the operator out.
+        with _OPERATOR_LOCK:
+            _operator_failed_attempts += 1
+            if _operator_failed_attempts >= OPERATOR_LOCKOUT_THRESHOLD:
+                _operator_locked_until = (
+                    time.monotonic() + OPERATOR_LOCKOUT_DURATION_SECONDS
+                )
+                logger.warning(
+                    "Operator login locked after %d failed attempts",
+                    _operator_failed_attempts,
+                )
+    return False

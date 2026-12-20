@@ -31,6 +31,7 @@ from .schemas import (
     TournamentResponse,
     TournamentUpdate,
 )
+from ....db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.tournament")
 
@@ -78,7 +79,7 @@ def _slugify(name: str) -> str:
 
 
 def _db_unavailable(exc: Exception) -> HTTPException:
-    logger.warning(f"Database unavailable for tournament write: {exc}")
+    logger.warning(f"Database unavailable for tournament write: {scrub_db_error_text(exc)}")
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Database unavailable — tournament changes require a connected database.",
@@ -129,7 +130,7 @@ class TournamentService:
         try:
             rows = await self.repo.list_all(skip=skip, limit=limit)
         except Exception as exc:
-            logger.warning(f"DB read failed for tournament list: {exc}")
+            logger.warning(f"DB read failed for tournament list: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot list tournaments right now.",
@@ -150,7 +151,7 @@ class TournamentService:
         try:
             row = await self.repo.get(tournament_id)
         except Exception as exc:
-            logger.warning(f"DB read failed for tournament {tournament_id}: {exc}")
+            logger.warning(f"DB read failed for tournament {tournament_id}: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot fetch tournament right now.",
@@ -172,7 +173,7 @@ class TournamentService:
         try:
             row = await self.repo.get_active()
         except Exception as exc:
-            logger.warning(f"DB read failed for active tournament: {exc}")
+            logger.warning(f"DB read failed for active tournament: {scrub_db_error_text(exc)}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database unavailable — cannot fetch active tournament right now.",

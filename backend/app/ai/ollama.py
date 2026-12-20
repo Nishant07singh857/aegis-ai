@@ -29,6 +29,7 @@ import urllib.error
 from typing import Any, Optional
 
 from .base import LLMProvider, ProviderUnavailableError
+from ..db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 log = logging.getLogger("aegis.ai.ollama")
 
@@ -121,14 +122,16 @@ class OllamaProvider(LLMProvider):
             # Model not pulled, bad request, etc. Invalidate probe cache:
             # the server IS up, so available() stays True but this call failed.
             raise ProviderUnavailableError(
-                f"Ollama request failed (HTTP {e.code}): {e.reason}. "
+                f"Ollama request failed (HTTP {e.code}): "
+                f"{scrub_db_error_text(e.reason)}. "
                 f"Is model '{self.model}' pulled? Run: ollama pull {self.model}"
-            ) from e
+            ) from scrubbed_exception(e)
         except Exception as e:
             self.invalidate_availability_cache()
             raise ProviderUnavailableError(
-                f"Ollama not reachable at {self.host}: {e}"
-            ) from e
+                f"Ollama not reachable at {scrub_db_error_text(self.host)}: "
+                f"{scrub_db_error_text(e)}"
+            ) from scrubbed_exception(e)
 
         text = (body.get("response") or "").strip()
         latency_ms = (time.time() - start) * 1000.0
