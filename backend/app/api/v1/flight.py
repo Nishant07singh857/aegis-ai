@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.db.session import get_db
 from app.services.flight_path import flight_path_service
 from app.services.match_clock import match_clock
@@ -70,7 +71,7 @@ async def set_flight_path(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid flight path.")
         ) from exc
     return {"flight_path": snapshot}
 

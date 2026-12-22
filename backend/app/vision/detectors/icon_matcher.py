@@ -66,6 +66,8 @@ from typing import Dict, List, Optional, Tuple
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 log = structlog.get_logger("aegis.vision.icon_matcher")
 
 #: Directory holding manifest.json + template PNGs (W1 library).
@@ -297,7 +299,7 @@ class IconMatcher:
             try:
                 import cv2  # noqa: F401  (availability probe)
             except Exception as exc:
-                log.warning("icon_matcher_no_cv2", error=str(exc))
+                log.warning("icon_matcher_no_cv2", error=scrub_db_error_text(exc))
                 return
             manifest_path = os.path.join(self.icons_dir, "manifest.json")
             try:
@@ -305,7 +307,7 @@ class IconMatcher:
                     manifest = json.load(fh)
             except Exception as exc:
                 log.warning("icon_matcher_no_manifest", path=manifest_path,
-                            error=str(exc))
+                            error=scrub_db_error_text(exc))
                 return
             loaded = 0
             for entry in manifest.get("templates", []):

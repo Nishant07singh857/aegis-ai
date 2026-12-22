@@ -21,6 +21,8 @@ from typing import Any, Dict
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 logger = structlog.get_logger("aegis.audio.mixer")
 
 
@@ -62,13 +64,13 @@ class AudioMixer:
                 self.master_mute = bool(data.get("master_mute", False))
                 logger.info("mixer state restored", path=str(self._state_file))
         except Exception as exc:  # corrupt file -> honest defaults
-            logger.warning("mixer state unreadable, using defaults", error=str(exc))
+            logger.warning("mixer state unreadable, using defaults", error=scrub_db_error_text(exc))
 
     def _save(self) -> None:
         try:
             self._state_file.write_text(json.dumps(self.to_dict(), indent=2))
         except Exception as exc:
-            logger.warning("mixer state save failed", error=str(exc))
+            logger.warning("mixer state save failed", error=scrub_db_error_text(exc))
 
     # ------------------------------------------------------------------ #
     # API

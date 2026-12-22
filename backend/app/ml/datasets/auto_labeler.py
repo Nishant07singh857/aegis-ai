@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.datasets.auto_labeler")
 
@@ -531,7 +532,7 @@ def main(argv: Optional[list] = None) -> int:
             version=args.version,
         )
     except (RuntimeError, ValueError, FileNotFoundError, FileExistsError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: {scrub_db_error_text(exc)}", file=sys.stderr)
         return 1
     print(f"Dataset v{report.version} -> {report.dataset_dir}")
     print(f"  {report.n_frames} frames from {report.n_labeled_events} labeled events "

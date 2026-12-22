@@ -66,7 +66,10 @@ def test_scrub_long_prefix_credential_key_redacts(text):
     "text",
     [
         "token_count=5",
-        "password_hash=abc123-not-a-secret",
+        # Phase 42 QA: password_hash is credential material and now
+        # redacts (see test_phase42_b1_scrub_sweep); password_policy
+        # is the non-credential suffix that must stay untouched.
+        "password_policy=strict",
         "secretary=alice",
         "connection refused",
     ],

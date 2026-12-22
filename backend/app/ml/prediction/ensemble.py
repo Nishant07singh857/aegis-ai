@@ -12,6 +12,7 @@ from enum import Enum
 from collections import defaultdict
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.ensemble")
 
@@ -221,7 +222,7 @@ class ModelEnsemble:
                 self.model_count[name] += 1
                 
             except Exception as e:
-                self._log.error(f"Model {name} prediction failed: {e}")
+                self._log.error(f"Model {name} prediction failed: {scrub_db_error_text(e)}")
         
         if not model_predictions:
             return self._fallback_prediction(features)
@@ -392,7 +393,7 @@ class ModelEnsemble:
                 self._log.info("Ensemble calibrated")
                 
         except Exception as e:
-            self._log.error(f"Calibration failed: {e}")
+            self._log.error(f"Calibration failed: {scrub_db_error_text(e)}")
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # QUERIES

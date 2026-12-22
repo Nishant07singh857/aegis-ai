@@ -10,6 +10,7 @@ from enum import Enum
 import structlog
 import numpy as np
 import cv2
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.utils.image")
 
@@ -205,7 +206,7 @@ class ImageUtils:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             return cv2.imwrite(path, image, [cv2.IMWRITE_JPEG_QUALITY, quality])
         except Exception as e:
-            logger.error(f"Failed to save image: {e}")
+            logger.error(f"Failed to save image: {scrub_db_error_text(e)}")
             return False
     
     @staticmethod
@@ -214,5 +215,5 @@ class ImageUtils:
         try:
             return cv2.imread(path, cv2.IMREAD_COLOR)
         except Exception as e:
-            logger.error(f"Failed to load image: {e}")
+            logger.error(f"Failed to load image: {scrub_db_error_text(e)}")
             return None

@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 
 from app.api.deps import get_current_user, require_operator
+from app.api.http_errors import scrubbed_client_text
 from app.audio.commentary_feed import get_commentary_feed
 from app.audio.game_audio import get_game_audio_capture
 from app.audio.mixer import get_audio_mixer
@@ -222,8 +223,15 @@ async def game_status(_user=Depends(get_current_user)):
 async def start_game_audio(_user=Depends(require_operator)):
     result = get_game_audio_capture().start_scrcpy()
     if not result["recording"]:
+        # result["error"] can carry a raw scrcpy stderr tail — scrub
+        # and cap it before it becomes the client detail (the
+        # producer scrubs too; this is the boundary guarantee).
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=result.get("error", "Cannot start game audio capture.")
+            status_code=status.HTTP_409_CONFLICT,
+            detail=scrubbed_client_text(
+                result.get("error"),
+                fallback="Cannot start game audio capture.",
+            ),
         )
     return GameAudioActionResponse(**result)
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -347,7 +348,7 @@ class FeatureEngineer:
                 return X_selected, names_selected
                 
             except Exception as e:
-                self._log.warning(f"Feature selection failed: {e}")
+                self._log.warning(f"Feature selection failed: {scrub_db_error_text(e)}")
         
         self.selected_features = feature_names[:n_features]
         return X[:, :n_features], feature_names[:n_features]
@@ -385,7 +386,7 @@ class FeatureEngineer:
             return X_filtered, names_filtered
             
         except Exception as e:
-            self._log.warning(f"Correlation filter failed: {e}")
+            self._log.warning(f"Correlation filter failed: {scrub_db_error_text(e)}")
         
         return X, feature_names
     
@@ -419,7 +420,7 @@ class FeatureEngineer:
             self.selected_features = data.get("selected_features", [])
             return True
         except Exception as e:
-            self._log.error(f"Failed to load feature engineer: {e}")
+            self._log.error(f"Failed to load feature engineer: {scrub_db_error_text(e)}")
             return False
     
     def get_stats(self) -> Dict[str, Any]:

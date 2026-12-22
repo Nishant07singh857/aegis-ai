@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, field
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.fight_model")
 
@@ -465,7 +466,7 @@ class FightDetectionModel(nn.Module):
             logger.info(f"Loaded pretrained weights from {path}: {len(compatible_dict)}/{len(model_dict)} layers")
             
         except Exception as e:
-            logger.error(f"Failed to load pretrained weights: {e}")
+            logger.error(f"Failed to load pretrained weights: {scrub_db_error_text(e)}")
     
     def get_model_info(self) -> Dict[str, Any]:
         """Get model information"""

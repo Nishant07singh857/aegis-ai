@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_operator
+from app.api.http_errors import client_error_detail
 from app.db.session import get_db
 
 from .pdf import match_report_pdf, team_dossier_pdf
@@ -160,5 +161,10 @@ async def ingest_fight(
     try:
         detail = await service.ingest(payload)
     except KeyError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=client_error_detail(
+                exc, fallback="Referenced match or team not found."
+            ),
+        )
     return {"data": detail}

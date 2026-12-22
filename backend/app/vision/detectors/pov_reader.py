@@ -63,6 +63,8 @@ from typing import Dict, Optional, Tuple
 import numpy as np
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 from .hud import (
     HUDRegion,
     OCREngine,
@@ -197,7 +199,7 @@ class POVReader:
             statuses = list(team_status.slots)
             confidences = list(team_status.confidences)
         except Exception as exc:  # a broken status read must not kill POV
-            self._log.warning("pov_team_status_failed", error=str(exc)[:200])
+            self._log.warning("pov_team_status_failed", error=scrub_db_error_text(exc)[:200])
             statuses = [TeamSlotStatus.UNKNOWN] * self.team_reader.slots
             confidences = [0.0] * self.team_reader.slots
 
@@ -334,7 +336,7 @@ class POVReader:
         try:
             result = self.ocr.read_text(roi, whitelist=_NAME_WHITELIST)
         except Exception as exc:
-            self._log.warning("pov_nameplate_ocr_failed", error=str(exc)[:200])
+            self._log.warning("pov_nameplate_ocr_failed", error=scrub_db_error_text(exc)[:200])
             return None, 0.0
         if not result:
             return None, 0.0

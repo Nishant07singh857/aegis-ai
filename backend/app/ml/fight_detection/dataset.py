@@ -14,6 +14,7 @@ import structlog
 import numpy as np
 import torch
 from torch.utils.data import Dataset, DataLoader
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.dataset")
 
@@ -171,7 +172,7 @@ class FightDataset(Dataset):
                 self.annotations.append(ann)
                 
         except Exception as e:
-            logger.error(f"Failed to load annotations: {e}")
+            logger.error(f"Failed to load annotations: {scrub_db_error_text(e)}")
     
     def _compute_class_stats(self) -> None:
         """Compute class distribution statistics"""
@@ -286,7 +287,7 @@ class FightDataset(Dataset):
             return image
             
         except Exception as e:
-            logger.error(f"Failed to load image {path}: {e}")
+            logger.error(f"Failed to load image {path}: {scrub_db_error_text(e)}")
             return np.zeros((*self.config.image_size, 3), dtype=np.uint8)
     
     def _load_sequence(

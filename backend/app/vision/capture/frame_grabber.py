@@ -30,7 +30,7 @@ import numpy as np
 # NOTE: cv2 at module top on purpose -- OpenCV's import-time initialization
 # happens in the main thread rather than lazily inside worker threads.
 import cv2
-from ...db.error_scrub import scrub_db_error_text
+from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 logger = structlog.get_logger("aegis.vision.capture")
 
@@ -339,7 +339,7 @@ class FrameGrabber:
             if callable(close):
                 close()
         except Exception as e:
-            self._log.debug(f"Handle close error for {source_id}: {e}")
+            self._log.debug(f"Handle close error for {source_id}: {scrub_db_error_text(e)}")
 
     def _open_handle(self, config: StreamConfig) -> Any:
         """
@@ -650,7 +650,7 @@ class FrameGrabber:
         try:
             frame = await asyncio.to_thread(_grab)
         except Exception as e:
-            raise RuntimeError(f"mss screen grab failed: {e}") from e
+            raise RuntimeError(f"mss screen grab failed: {scrub_db_error_text(e)}") from scrubbed_exception(e)
 
         return CapturedFrame(
             frame_id=self._frame_counter.get(config.source_id, 0) + 1,

@@ -37,6 +37,7 @@ from app.api.deps import (
     principal_role,
     require_operator,
 )
+from app.api.http_errors import internal_error_detail
 from app.db.session import get_db
 from app.services.feed_adapter import FeedEventType, NormalizedEvent, feed_service
 
@@ -172,7 +173,9 @@ async def ingest_events(
         except RuntimeError as e:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=str(e),
+                detail=internal_error_detail(
+                    e, fallback="Feed ingest unavailable.", context="feed ingest"
+                ),
             )
     return IngestResponse(ingested=len(event_ids), event_ids=event_ids)
 
@@ -231,7 +234,12 @@ async def vision_start(
         await adapter.connect(match_id=body.match_id)
     except RuntimeError as e:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=internal_error_detail(
+                e,
+                fallback="Vision capture unavailable.",
+                context="vision capture start",
+            ),
         )
     feed_service.set_active("vision")
     return {"started": True, "active_adapter": "vision",

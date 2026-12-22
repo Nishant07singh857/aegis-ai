@@ -27,6 +27,7 @@ bytes; the 401/403 gates run before any handler body either way).
 from __future__ import annotations
 
 import asyncio
+import faulthandler
 import importlib
 import uuid
 
@@ -73,6 +74,29 @@ except ImportError as exc:
     )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _bounded_hang_guard():
+    """Fail fast with a stack dump instead of hanging the suite.
+
+    Phase 43 Batch C root-caused the Phase 42 portal-join hang (see
+    test_ws_live_action_fails_closed_after_deactivation): an orphaned
+    SQLAlchemy/aiosqlite shielded close task can wedge Starlette
+    TestClient's portal join forever, and no Python-level timeout
+    (signal handler, pytest-timeout signal method — also not
+    installed here) can interrupt the main thread blocked in
+    thread.join(). faulthandler's watchdog runs in C and dumps all
+    thread stacks, then exits the process: a loud failure in <=90s
+    instead of the 32-minute silent freeze recorded in Phase 42.
+    Each test in this file normally finishes in seconds, so 90s is
+    ~10x headroom, not a tight bound.
+    """
+    faulthandler.dump_traceback_later(90, exit=True)
+    try:
+        yield
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def _run(coro):
@@ -185,6 +209,10 @@ def ctx(tmp_path):
         dossiers_router.match_report_pdf = orig_match_pdf
         dossiers_router.team_dossier_pdf = orig_team_pdf
         deps.AsyncSessionLocal = original_factory
+        # Deterministic engine teardown (Phase 43 Batch C): dispose
+        # while this test still owns the engine, instead of leaving
+        # connection finalizers to GC timing in a later test/loop.
+        _run(engine.dispose())
 
 
 async def _deactivate(maker, cup_id):
@@ -263,8 +291,27 @@ def test_ws_live_action_fails_closed_after_deactivation(ctx):
         assert _run(_deactivate(ctx["maker"], ctx["cup_id"])) == 2
         from starlette.websockets import WebSocketDisconnect
 
+        # Phase 43 Batch C — do NOT send another action frame here.
+        # The old version sent "start_scrim" and read until the 4403
+        # disconnect; that frame raced the handler's 0.5s revocation
+        # poll, so the handler often started authenticate_websocket's
+        # DB lookup on the TestClient portal loop AFTER revocation.
+        # Exiting the websocket_connect block then cancelled the
+        # handler mid-connect: SQLAlchemy's terminate() shielded an
+        # aiosqlite graceful-close task, force-close stop() killed
+        # the aiosqlite worker thread, and close()'s finally awaited
+        # a second stop() future queued to the dead worker — an
+        # orphan task no single cancellation can kill, wedging
+        # anyio's blocking-portal join forever (the Phase 42
+        # 32-minute suite freeze; reproduced 2026-12-22 in 4/6 and
+        # 1/11 single-test runs under load, task dump captured).
+        # The socket is already closed by revocation, so receiving
+        # the 4403 disconnect IS the fail-closed assertion; no
+        # post-revocation frame is needed (or safe) to prove it.
         with pytest.raises(WebSocketDisconnect) as excinfo:
-            _ws_action_ack(ws, "start_scrim")
+            for _ in range(60):
+                ws.receive_json()
+            raise AssertionError("no disconnect within 60 frames")
         assert excinfo.value.code == 4403
 
 

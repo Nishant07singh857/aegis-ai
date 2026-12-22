@@ -54,6 +54,8 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 logger = structlog.get_logger("aegis.observer_pilot.config")
 
 #: Env var naming the optional tap-calibration JSON file.
@@ -222,7 +224,7 @@ class TapCalibration:
             logger.warning(
                 "pov_calibration_load_failed_using_defaults",
                 path=effective,
-                error=str(exc)[:200],
+                error=scrub_db_error_text(exc)[:200],
             )
             return cls.defaults()
         if not isinstance(data, dict):

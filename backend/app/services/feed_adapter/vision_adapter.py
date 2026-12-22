@@ -33,6 +33,7 @@ from typing import Any, Dict, Optional, TYPE_CHECKING
 import structlog
 
 from .base import BaseFeedAdapter
+from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.core.event_bus import EventBus
@@ -103,9 +104,9 @@ class VisionFeedAdapter(BaseFeedAdapter):
         except ImportError as exc:
             raise RuntimeError(
                 "Vision pipeline unavailable on this machine: "
-                f"could not import app.vision.runtime ({exc}). "
+                f"could not import app.vision.runtime ({scrub_db_error_text(exc)}). "
                 "Install opencv-python and tesseract-ocr (both free)."
-            ) from exc
+            ) from scrubbed_exception(exc)
         if self._multi_device_manager is not None:
             self._service = build_vision_service(
                 ingest=self.ingest,

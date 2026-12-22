@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import TokenPayload, require_role
+from app.api.http_errors import client_error_detail
 from app.db.session import get_db
 from app.services.vision_intelligence.anti_cheat import checks_registry
 
@@ -122,13 +123,25 @@ async def review_flag(
             flag_id, action=payload.action, reviewer=user.username
         )
     except ValueError as exc:
+        # Raw message only decides the status code; the client detail
+        # goes through the scrubbing helper (Phase 43 QA: alias leak).
         message = str(exc)
         code = (
             status.HTTP_409_CONFLICT
             if "already reviewed" in message
             else status.HTTP_422_UNPROCESSABLE_ENTITY
         )
-        raise HTTPException(status_code=code, detail=message)
+        raise HTTPException(
+            status_code=code,
+            detail=client_error_detail(
+                exc,
+                fallback=(
+                    "Anti-cheat flag already reviewed."
+                    if code == status.HTTP_409_CONFLICT
+                    else "Invalid review action."
+                ),
+            ),
+        )
     if flag is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

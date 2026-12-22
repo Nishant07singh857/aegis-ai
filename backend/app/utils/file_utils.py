@@ -9,6 +9,7 @@ import json
 import time
 from typing import List, Optional, Any, Union
 import structlog
+from ..db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.utils.file")
 
@@ -36,7 +37,7 @@ class FileUtils:
             return True
             
         except Exception as e:
-            logger.error(f"Failed to write file {path}: {e}")
+            logger.error(f"Failed to write file {path}: {scrub_db_error_text(e)}")
             return False
     
     @staticmethod
@@ -48,7 +49,7 @@ class FileUtils:
         except FileNotFoundError:
             return default
         except Exception as e:
-            logger.error(f"Failed to read file {path}: {e}")
+            logger.error(f"Failed to read file {path}: {scrub_db_error_text(e)}")
             return default
     
     @staticmethod
@@ -58,7 +59,7 @@ class FileUtils:
             with open(path, 'r') as f:
                 return json.load(f)
         except Exception as e:
-            logger.error(f"Failed to read JSON {path}: {e}")
+            logger.error(f"Failed to read JSON {path}: {scrub_db_error_text(e)}")
             return default
     
     @staticmethod
@@ -70,7 +71,7 @@ class FileUtils:
                 json.dump(data, f, indent=indent, ensure_ascii=False)
             return True
         except Exception as e:
-            logger.error(f"Failed to write JSON {path}: {e}")
+            logger.error(f"Failed to write JSON {path}: {scrub_db_error_text(e)}")
             return False
     
     @staticmethod
@@ -136,7 +137,7 @@ class FileUtils:
             
             return True
         except Exception as e:
-            logger.error(f"Failed to copy {src}: {e}")
+            logger.error(f"Failed to copy {src}: {scrub_db_error_text(e)}")
             return False
 
 

@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.player_tracker")
 
@@ -172,7 +173,7 @@ class PlayerTracker(BaseDetector):
         except ImportError:
             pass
         except Exception as e:
-            self._log.error(f"Player detection error: {e}")
+            self._log.error(f"Player detection error: {scrub_db_error_text(e)}")
         
         return detections
     

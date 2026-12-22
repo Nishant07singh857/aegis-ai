@@ -1263,9 +1263,10 @@ class TestCredentialKeyedParamScrub:
     def test_credential_key_variants(self):
         """Key spellings from the same family as
         ``_CREDENTIAL_KV_RE``: password/passwd/pwd/secret/token and
-        prefixed forms; ``password_hash`` is NOT a credential key
-        (same as the KV pattern, which needs a ``=``/``:`` after
-        the key word)."""
+        prefixed forms. Phase 42 QA: ``password_hash`` IS a
+        credential key (a hash is credential material); it redacts
+        like the password, in both the KV pattern and
+        is_credential_key."""
         raw = OperationalError(
             "SELECT 1",
             {
@@ -1275,7 +1276,7 @@ class TestCredentialKeyedParamScrub:
                 "token": _FAKE_PASS,
                 "client_secret": _FAKE_PASS,
                 "DB_PWD": _FAKE_PASS,
-                "password_hash": "abc123-not-a-secret",
+                "password_hash": _FAKE_PASS,
             },
             Exception("o"),
         )
@@ -1287,9 +1288,9 @@ class TestCredentialKeyedParamScrub:
             "token",
             "client_secret",
             "DB_PWD",
+            "password_hash",
         ):
             assert surrogate.params[key] == "<redacted>", key
-        assert surrogate.params["password_hash"] == "abc123-not-a-secret"
         _assert_no_leak(str(surrogate), str(surrogate.params))
 
     def test_bare_password_under_non_credential_key_is_disclosed_boundary(

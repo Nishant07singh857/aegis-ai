@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.zone")
 
@@ -260,7 +261,7 @@ class ZoneDetector(BaseDetector):
         except ImportError:
             self._log.warning("OpenCV not available")
         except Exception as e:
-            self._log.error(f"Zone detection error: {e}")
+            self._log.error(f"Zone detection error: {scrub_db_error_text(e)}")
 
         # A zone reading requires at least one GEOMETRIC signal (a
         # circle actually seen on the minimap). A timer OCR hit alone
@@ -342,7 +343,7 @@ class ZoneDetector(BaseDetector):
         except ImportError:
             pass
         except Exception as e:
-            self._log.debug(f"Timer OCR error: {e}")
+            self._log.debug(f"Timer OCR error: {scrub_db_error_text(e)}")
         
         return None
     

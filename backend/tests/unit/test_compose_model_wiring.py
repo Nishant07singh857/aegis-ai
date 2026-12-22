@@ -102,9 +102,12 @@ def test_model_is_not_baked_into_image(dockerfile):
 
 @pytest.mark.parametrize("dockerfile", ["backend/Dockerfile", "backend/Dockerfile.dev"])
 def test_image_installs_onnxruntime(dockerfile):
-    # QA F-1: mount+env alone still logs onnxruntime_missing — the ml
-    # extra lists onnxruntime without declaring it, so it is not in
-    # poetry.lock. Both images must install the pinned wheel directly.
+    # QA F-1: mount+env alone still logs onnxruntime_missing. Since
+    # Phase 42 onnxruntime==1.20.1 is declared (optional, `ml` extra)
+    # and locked, but both images are built without extras, so they
+    # must still install the single pinned wheel directly (not the
+    # full extra). Pin sync is guarded by
+    # test_phase42_ml_extra_onnxruntime.py.
     text = (REPO_ROOT / dockerfile).read_text()
     assert "ONNXRUNTIME_VERSION" in text
     assert re.search(r"pip install[^\n]*\n?\s*\"onnxruntime==", text), (

@@ -28,6 +28,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.match_point import (
     InvalidMatchPointConfigError,
     InvalidSmashConfigError,
@@ -76,7 +77,7 @@ async def update_config(
         )
     except InvalidMatchPointConfigError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid match-point configuration.")
         ) from exc
 
 
@@ -101,7 +102,7 @@ async def smash_configure(
         )
     except InvalidSmashConfigError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid smash-rule configuration.")
         ) from exc
 
 
@@ -119,7 +120,7 @@ async def smash_match_result(
         )
     except SmashRuleTransitionError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid smash match result.")
         ) from exc
 
 

@@ -15,6 +15,7 @@ from enum import Enum
 import structlog
 import numpy as np
 import torch
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.inference")
 
@@ -149,7 +150,7 @@ class InferenceWorker(mp.Process):
                 self._total_processed += 1
                 
             except Exception as e:
-                logger.error(f"Worker {self.worker_id} error: {e}")
+                logger.error(f"Worker {self.worker_id} error: {scrub_db_error_text(e)}")
                 self._total_errors += 1
         
         # Cleanup
@@ -166,7 +167,7 @@ class InferenceWorker(mp.Process):
                     self._models[model_name] = model
                     logger.debug(f"Worker {self.worker_id} loaded model: {model_name}")
             except Exception as e:
-                logger.error(f"Worker {self.worker_id} failed to load {model_name}: {e}")
+                logger.error(f"Worker {self.worker_id} failed to load {model_name}: {scrub_db_error_text(e)}")
     
     def _load_model(self, model_name: str, config: Dict[str, Any]) -> Any:
         """Load a specific model"""
@@ -232,7 +233,7 @@ class InferenceWorker(mp.Process):
         except Exception as e:
             task.status = TaskStatus.FAILED
             task.error = str(e)
-            logger.error(f"Worker {self.worker_id} task failed: {task.task_type} - {e}")
+            logger.error(f"Worker {self.worker_id} task failed: {task.task_type} - {scrub_db_error_text(e)}")
             return None
     
     def _run_detection(self, model: Any, task: InferenceTask) -> Any:
@@ -468,14 +469,14 @@ class WorkerPool:
                                 else:
                                     task.callback(task)
                             except Exception as e:
-                                logger.error(f"Task callback error: {e}")
+                                logger.error(f"Task callback error: {scrub_db_error_text(e)}")
                 
                 await asyncio.sleep(0.001)  # Small sleep to prevent CPU spin
                 
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error(f"Result collection error: {e}")
+                logger.error(f"Result collection error: {scrub_db_error_text(e)}")
     
     async def wait_for_task(self, task_id: str, timeout: float = 30.0) -> Optional[InferenceTask]:
         """Wait for a specific task to complete"""

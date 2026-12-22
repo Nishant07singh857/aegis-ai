@@ -70,6 +70,8 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 from .base_detector import (
     BaseDetector,
     DetectionBox,
@@ -271,7 +273,7 @@ class KillFeedDetector(BaseDetector):
             )
             self._matcher_key = key
         except Exception as exc:  # pragma: no cover - defensive
-            self._log.warning("icon_matcher_unavailable", error=str(exc))
+            self._log.warning("icon_matcher_unavailable", error=scrub_db_error_text(exc))
             self._matcher = None
             self._matcher_key = key
         return self._matcher
@@ -355,7 +357,7 @@ class KillFeedDetector(BaseDetector):
                 pytesseract.get_tesseract_version()
                 self._tesseract_ok = True
             except Exception as exc:  # ImportError, TesseractNotFoundError, ...
-                self._log.warning("tesseract unavailable", error=str(exc))
+                self._log.warning("tesseract unavailable", error=scrub_db_error_text(exc))
                 self._tesseract_ok = False
         return self._tesseract_ok
 
@@ -769,7 +771,7 @@ class KillFeedDetector(BaseDetector):
                 image, scale=float(self.config.get("layout_upscale", 4.0))
             )
         except Exception as exc:
-            self._log.warning("layout_ocr_failed", error=str(exc))
+            self._log.warning("layout_ocr_failed", error=scrub_db_error_text(exc))
             return None
         if len(words) < 2:
             return None
@@ -927,7 +929,7 @@ class KillFeedDetector(BaseDetector):
             try:
                 entry = self._parse_entry_strip(strip, frame_h)
             except Exception as exc:  # one bad row never kills the feed
-                self._log.warning("layout_row_failed", error=str(exc))
+                self._log.warning("layout_row_failed", error=scrub_db_error_text(exc))
                 entry = None
             if entry is not None and entry.is_valid:
                 entries.append(entry)
@@ -1080,7 +1082,7 @@ class KillFeedDetector(BaseDetector):
             try:
                 layout_entries = self.parse_layout_region(region, frame_h)
             except Exception as exc:
-                self._log.warning("layout_parse_failed", error=str(exc))
+                self._log.warning("layout_parse_failed", error=scrub_db_error_text(exc))
                 layout_entries = []
             if cache_key is not None:
                 self._band_cache_key = cache_key
@@ -1117,7 +1119,7 @@ class KillFeedDetector(BaseDetector):
                 if entries:
                     return self._entries_to_events(entries, match_id, now)
             except Exception as exc:
-                self._log.warning("layout_crop_failed", error=str(exc))
+                self._log.warning("layout_crop_failed", error=scrub_db_error_text(exc))
 
         return self._legacy_region_to_events(region, match_id, now)
 
@@ -1136,7 +1138,7 @@ class KillFeedDetector(BaseDetector):
         try:
             lines = self._ocr_lines(image)
         except Exception as exc:
-            self._log.warning("ocr failed", error=str(exc))
+            self._log.warning("ocr failed", error=scrub_db_error_text(exc))
             return []
 
         for text, conf in lines:

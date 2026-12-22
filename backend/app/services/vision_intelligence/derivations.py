@@ -43,6 +43,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 from .geometry import (
     GATEKEEP_EDGE_BAND_PX,
     ROTATION_PENDING_DISPLACEMENT_PX,
@@ -884,7 +886,7 @@ class DirectorDerivations:
         try:
             poi = db.nearest(map_id, float(x), float(y))
         except Exception as exc:
-            logger.debug("poi_lookup_failed", error=str(exc)[:120])
+            logger.debug("poi_lookup_failed", error=scrub_db_error_text(exc)[:120])
             return None
         if isinstance(poi, dict):
             return poi.get("name")

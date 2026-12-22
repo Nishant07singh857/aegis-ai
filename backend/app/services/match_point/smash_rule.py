@@ -58,6 +58,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 #: All engine states.
 STATES: tuple[str, ...] = (
@@ -192,8 +193,8 @@ class SmashRuleConfig:
             )
         except KeyError as exc:
             raise InvalidSmashConfigError(
-                f"smash config missing required key: {exc}."
-            ) from exc
+                f"smash config missing required key: {scrub_db_error_text(exc)}."
+            ) from scrubbed_exception(exc)
 
 
 class SmashRuleEngine:

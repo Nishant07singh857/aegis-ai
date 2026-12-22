@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     # Treat these as real credentials: never commit them.
     ADMIN_USERNAME: str = Field(default="admin", description="Operator username for /api/v1/auth/token login")
     ADMIN_PASSWORD: Optional[SecretStr] = Field(default=None, description="Operator password; login disabled when unset. ALSO seeds the first DB admin together with ADMIN_EMAIL (Phase 6).")
-    ADMIN_EMAIL: Optional[str] = Field(default=None, description="Email of the first admin user. When ADMIN_EMAIL and ADMIN_PASSWORD are both set and no admin user exists in the DB, one is seeded at startup (bcrypt-hashed, never plaintext).")
+    ADMIN_EMAIL: Optional[str] = Field(default=None, description="Email of the first admin user. When ADMIN_EMAIL and ADMIN_PASSWORD are both set and no admin user exists in the DB, one is seeded at startup (bcrypt-hashed, never plaintext). Changing ADMIN_EMAIL after seeding does NOT re-seed: the seeded superuser row is re-validated against it and its tokens are rejected on mismatch (Phase 42) until the row or the setting is corrected.")
     # Phase 41 (M-2) operator kill-switch: True disables operator
     # password login and revokes already-issued operator JWTs (REST+WS)
     # immediately. Static ADMIN_API_KEYS stay as break-glass service

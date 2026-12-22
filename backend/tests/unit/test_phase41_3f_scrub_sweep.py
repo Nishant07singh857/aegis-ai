@@ -120,13 +120,23 @@ def test_monitor_health_record_reader_error_scrubs_last_error():
 
 # ── grep guard over the sweep's fixed files ─────────────────────────
 
-_BARE_RE = re.compile(r"error=str\((?:exc|e)\)|\{(?:exc|e)\}")
+_BARE_RE = re.compile(r"error=str\((?:exc|e|err)\)|\{(?:exc|e|err)\}")
 
 # Credential-reachable files fixed in Batch 3F (DB/Redis/bus publish,
 # network/OBS/stream, API-surfaced last_error, unknown-origin
-# catch-alls). Benign pure-vision/ML/local-file sites were classified
-# and deliberately left; auth files (main.py, core/security.py) were
-# excluded for the auth worker.
+# catch-alls). Phase 42 (Worker B1) extended this guard to the sites
+# 3F left open: main.py (20 bare ``{e}`` + 1 ``error=str(e)``), the
+# core/security.py site (fixed by the auth worker at
+# core/security.py:218, guarded here and in
+# test_phase42_b1_scrub_sweep.py's _OWNED_FILES), and every
+# remaining raw ``error=str(exc)`` local site outside the swept set
+# (storyteller, ML export/fallback/registry/wiring, training, vision
+# capture/detectors/band-change, replay/derivations/observer-pilot
+# config, audio) — classified local/pure in 3F, scrubbed in Phase 42
+# because exception text is of unknown provenance (subprocess stderr,
+# provider/file errors) and scrubbing is cheap. Bare ``{e}``/``{exc}``
+# sites in those same files were scrubbed too, so the whole list
+# below must stay at zero.
 _FIXED_FILES = [
     "agents/agent_registry.py",
     "agents/analytics_agents/team_chemistry.py",
@@ -136,6 +146,7 @@ _FIXED_FILES = [
     "agents/fight_agents/fight_detector.py",
     "agents/highlight_agents/clip_detector.py",
     "agents/observer_agents/director_ai.py",
+    "agents/narrative_agents/storyteller.py",
     "agents/orchestrator.py",
     "ai/ollama.py",
     "ai/optional_paid.py",
@@ -147,15 +158,25 @@ _FIXED_FILES = [
     "api/v1/stories/service.py",
     "api/v1/teams/service.py",
     "api/v1/tournament/service.py",
+    "audio/commentary_feed.py",
+    "audio/commentary_modes.py",
     "audio/game_audio.py",
+    "audio/mixer.py",
+    "audio/profanity.py",
     "broadcast/obs_client.py",
     "broadcast/replay_controller.py",
     "cluster/registry.py",
     "core/cache.py",
     "core/event_bus.py",
     "core/rate_limit_middleware.py",
+    "core/security.py",
     "core/service_cache.py",
     "intelligence/commentary_engine.py",
+    "main.py",
+    "ml/fallback_chain.py",
+    "ml/fight_detection/export.py",
+    "ml/registry.py",
+    "ml/vision_wiring.py",
     "overlays/data_pusher.py",
     "overlays/overlay_server.py",
     "services/director_learning/journal.py",
@@ -164,6 +185,7 @@ _FIXED_FILES = [
     "services/live_director/service.py",
     "services/live_stats.py",
     "services/match_clock.py",
+    "services/observer_pilot/config.py",
     "services/observer_pilot/executor.py",
     "services/observer_pilot/pov_journal.py",
     "services/observer_pilot/roster.py",
@@ -172,15 +194,27 @@ _FIXED_FILES = [
     "services/phase_tracker.py",
     "services/pip/pip_service.py",
     "services/replay/queue.py",
+    "services/replay/recorder.py",
+    "services/replay/renderer.py",
+    "services/replay/service.py",
     "services/rundown/rundown_service.py",
     "services/vision_intelligence/attribution.py",
+    "services/vision_intelligence/derivations.py",
     "services/vision_intelligence/service.py",
     "services/vision_intelligence/story_flagger.py",
     "streaming/service.py",
+    "training/batch_collector.py",
     "training/data_collector.py",
     "utils/network_utils.py",
+    "vision/band_change.py",
     "vision/capture/multi_device.py",
+    "vision/capture/pipeline.py",
+    "vision/capture/scrcpy_capture.py",
+    "vision/detectors/icon_matcher.py",
+    "vision/detectors/killfeed.py",
+    "vision/detectors/pov_reader.py",
     "vision/multi_feed_monitor.py",
+    "vision/models/trained_registration.py",
     "vision/runtime.py",
 ]
 

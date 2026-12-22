@@ -15,6 +15,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.rl.observer")
 
@@ -500,7 +501,7 @@ class ObserverRL:
             return True
             
         except Exception as e:
-            self._log.error(f"Failed to load model: {e}")
+            self._log.error(f"Failed to load model: {scrub_db_error_text(e)}")
             return False
     
     def get_stats(self) -> Dict[str, Any]:

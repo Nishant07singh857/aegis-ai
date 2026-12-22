@@ -51,6 +51,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail, internal_error_detail
 from app.api.v1.video.feed_token import (
     DEFAULT_FEED_TOKEN_TTL_SECONDS,
     MAX_FEED_TOKEN_TTL_SECONDS,
@@ -245,7 +246,7 @@ async def set_on_air(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid on-air slot.")
         )
     return result
 
@@ -290,8 +291,17 @@ async def mint_feed_token_endpoint(
     try:
         token = mint_feed_token(payload.ttl_seconds)
     except FeedTokenError as exc:
+        # FeedTokenRequest already enforces the TTL bounds (422), so a
+        # FeedTokenError reaching here is the signing-key configuration
+        # failure — internal, not client-actionable: generic detail,
+        # scrubbed diagnostic logged server-side.
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=internal_error_detail(
+                exc,
+                fallback="Feed token unavailable.",
+                context="feed token mint",
+            ),
         )
     return FeedTokenResponse(
         feed_token=token,

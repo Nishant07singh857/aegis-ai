@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.loot")
 
@@ -202,7 +203,7 @@ class LootDetector(BaseDetector):
         except ImportError:
             pass
         except Exception as e:
-            self._log.error(f"Death box detection error: {e}")
+            self._log.error(f"Death box detection error: {scrub_db_error_text(e)}")
         
         return boxes
     
@@ -275,7 +276,7 @@ class LootDetector(BaseDetector):
         except ImportError:
             pass
         except Exception as e:
-            self._log.error(f"Air drop detection error: {e}")
+            self._log.error(f"Air drop detection error: {scrub_db_error_text(e)}")
         
         return drops
     

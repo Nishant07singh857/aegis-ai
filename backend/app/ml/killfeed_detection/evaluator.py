@@ -25,6 +25,7 @@ import os
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
+from ...db.error_scrub import scrub_db_error_text
 
 logger = logging.getLogger("aegis.ml.killfeed.evaluator")
 
@@ -305,7 +306,7 @@ class KillFeedEvaluator:
             return sum(1 for n in os.listdir(split_dir)
                        if n.lower().endswith(exts))
         except Exception as e:
-            warnings.append(f"could not count {split} images ({e}); "
+            warnings.append(f"could not count {split} images ({scrub_db_error_text(e)}); "
                             "image count shown as 0")
             return 0
 
@@ -334,7 +335,7 @@ class KillFeedEvaluator:
                 out.append((tp, fp, fn))
             return out
         except Exception as e:  # honest: report zeros, say why
-            warnings.append(f"confusion-matrix counts unavailable ({e}); "
+            warnings.append(f"confusion-matrix counts unavailable ({scrub_db_error_text(e)}); "
                             "TP/FP/FN shown as 0")
             return [(0, 0, 0)] * n_cls
 

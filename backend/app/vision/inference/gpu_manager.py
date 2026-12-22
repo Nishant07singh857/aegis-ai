@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
 from enum import Enum
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.gpu")
 
@@ -365,7 +366,7 @@ class GPUManager:
                 self._update_device_stats()
                 time.sleep(interval)
             except Exception as e:
-                logger.error(f"GPU monitor error: {e}")
+                logger.error(f"GPU monitor error: {scrub_db_error_text(e)}")
     
     def _update_device_stats(self) -> None:
         """Update GPU device statistics"""
@@ -393,7 +394,7 @@ class GPUManager:
         except ImportError:
             pass
         except Exception as e:
-            logger.error(f"GPU stats update error: {e}")
+            logger.error(f"GPU stats update error: {scrub_db_error_text(e)}")
     
     def get_best_gpu(self, required_mb: float = 500) -> int:
         """Get the best GPU for allocation"""

@@ -32,6 +32,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 
 from app.api.deps import TokenPayload, get_current_user, require_operator, require_role
+from app.api.http_errors import client_error_detail
 from app.services.replay import replay_service
 from app.services.replay.queue import ReplayEntryNotFound, ReplayTakeRefused
 from app.services.replay.schemas import (
@@ -109,7 +110,7 @@ async def get_clip(
         return replay_service.get_clip(from_ts, to_ts)
     except ValueError as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(e, fallback="Invalid replay clip window.")
         )
 
 
@@ -328,7 +329,12 @@ async def take_replay_queue_entry(
     except ReplayTakeRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"message": str(exc), "gate": exc.gate},
+            detail={
+                "message": client_error_detail(
+                    exc, fallback="Replay take refused."
+                ),
+                "gate": exc.gate,
+            },
         )
     return ReplayQueueEntry(**entry.to_dict())
 
@@ -349,7 +355,7 @@ async def dismiss_replay_queue_entry(
         )
     except ReplayTakeRefused as exc:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            status_code=status.HTTP_409_CONFLICT, detail=client_error_detail(exc, fallback="Replay dismiss refused.")
         )
     return ReplayQueueEntry(**entry.to_dict())
 

@@ -34,14 +34,15 @@ COPY backend/pyproject.toml backend/poetry.lock ./
 RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}" \
     && poetry install --only main --no-root
 
-# Trained-model runtime: onnxruntime ONLY (Phase 41 Batch 5b, QA F-1).
-# pyproject's `ml` extra lists onnxruntime but never declares it as a
-# dependency, so it is absent from poetry.lock and `--extras ml` would
-# not provide it — and the full extra would drag in
-# torch/ultralytics/paddlepaddle (GBs) that the ONNX killfeed path never
-# imports. Single pinned wheel into the venv instead; declare it in
-# pyproject + relock as a follow-up. 1.20.1: py3.11, opset-17 support,
-# numpy>=1.21.6 satisfied by locked numpy 1.26.4 (no silent upgrade).
+# Trained-model runtime: onnxruntime ONLY (Phase 41 Batch 5b, QA F-1;
+# declared + locked Phase 42). pyproject declares onnxruntime==1.20.1
+# as an optional dependency in the `ml` extra and poetry.lock carries
+# it, but this image installs `--only main` (no extras) — the full
+# extra would drag in torch/ultralytics/paddlepaddle (GBs) that the
+# ONNX killfeed path never imports. Single pinned wheel into the venv
+# instead; ONNXRUNTIME_VERSION must stay in sync with the pyproject
+# pin. 1.20.1: py3.11, opset-17 support, numpy>=1.21.6 satisfied by
+# locked numpy 1.26.4 (no silent upgrade).
 # Without this the registry logs "onnxruntime_missing" and stays
 # heuristic even with the model mounted at /app/models.
 ARG ONNXRUNTIME_VERSION=1.20.1

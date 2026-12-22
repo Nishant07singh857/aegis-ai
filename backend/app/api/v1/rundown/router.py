@@ -22,6 +22,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.rundown import RundownError, rundown_service
 
 from .schemas import (
@@ -64,7 +65,7 @@ async def add_segment(
     except RundownError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
+            detail=client_error_detail(exc, fallback="Invalid rundown segment."),
         )
 
 
@@ -90,13 +91,25 @@ async def update_segment(
             updated_by=user.username,
         )
     except RundownError as exc:
+        # Raw message only decides the status code; the client detail
+        # goes through the scrubbing helper (Phase 43 QA: alias leak).
         message = str(exc)
         code = (
             status.HTTP_404_NOT_FOUND
             if "No rundown segment" in message
             else status.HTTP_422_UNPROCESSABLE_ENTITY
         )
-        raise HTTPException(status_code=code, detail=message)
+        raise HTTPException(
+            status_code=code,
+            detail=client_error_detail(
+                exc,
+                fallback=(
+                    "Rundown segment not found."
+                    if code == status.HTTP_404_NOT_FOUND
+                    else "Invalid rundown segment."
+                ),
+            ),
+        )
 
 
 @router.delete("/segments/{segment_id}", response_model=RundownState)
@@ -111,7 +124,7 @@ async def remove_segment(
         )
     except RundownError as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            status_code=status.HTTP_404_NOT_FOUND, detail=client_error_detail(exc, fallback="Rundown segment not found.")
         )
 
 
@@ -131,7 +144,7 @@ async def reorder_segment(
         )
     except RundownError as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            status_code=status.HTTP_404_NOT_FOUND, detail=client_error_detail(exc, fallback="Rundown segment not found.")
         )
 
 
@@ -146,7 +159,7 @@ async def advance_rundown(
         return await rundown_service.advance(updated_by=user.username)
     except RundownError as exc:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            status_code=status.HTTP_409_CONFLICT, detail=client_error_detail(exc, fallback="Rundown cannot advance.")
         )
 
 

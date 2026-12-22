@@ -22,6 +22,8 @@ from typing import Awaitable, Callable, Dict, List, Optional
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 from .buffer import ReplayBuffer
 from .highlights import HighlightDetector
 from .renderer import HighlightRenderer, RenderRecord, highlight_renderer
@@ -119,7 +121,7 @@ class ReplayService:
             try:
                 await listener(message)
             except Exception as e:  # fan-out must not die on one client
-                logger.warning("Replay broadcast listener failed", error=str(e))
+                logger.warning("Replay broadcast listener failed", error=scrub_db_error_text(e))
 
     # ── marks ──────────────────────────────────────────────────
 

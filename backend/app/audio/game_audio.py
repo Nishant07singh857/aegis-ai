@@ -230,9 +230,13 @@ class GameAudioCapture:
                 except Exception:
                     pass
                 self._proc = None
+                # Scrub the stderr tail at the producer: _last_error is
+                # logged below, returned in the error dict, and exposed
+                # via status()["last_error"] — none may carry raw
+                # credential-shaped stderr text (Phase 43 QA).
                 self._last_error = (
                     f"scrcpy exited immediately (rc={rc}). "
-                    f"{err.strip()[-500:]} "
+                    f"{scrub_db_error_text(err.strip()[-500:])} "
                     "Check the scrcpy build supports --no-video audio "
                     "recording on this device (see docs/AUDIO.md)."
                 )

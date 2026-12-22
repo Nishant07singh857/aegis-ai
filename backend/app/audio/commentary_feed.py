@@ -91,7 +91,7 @@ def _wav_to_pcm48_stereo(wav_path: Path) -> Optional[bytes]:
             timeout=120,
         )
     except (subprocess.SubprocessError, OSError) as exc:
-        logger.error("clip conversion failed", error=str(exc), clip=str(wav_path))
+        logger.error("clip conversion failed", error=scrub_db_error_text(exc), clip=str(wav_path))
         return None
     if proc.returncode != 0 or not proc.stdout:
         logger.error(
@@ -182,7 +182,7 @@ class CommentaryAudioFeed:
         try:
             stats = self._get_synth().get_stats()
         except Exception as exc:  # engine import/config failure: say so
-            return {"synthesis_enabled": False, "tts_engine": "error", "error": str(exc)}
+            return {"synthesis_enabled": False, "tts_engine": "error", "error": scrub_db_error_text(exc)}
         return {
             "synthesis_enabled": stats["synthesis_enabled"],
             "tts_engine": stats["tts_engine"],
@@ -573,7 +573,7 @@ class CommentaryAudioFeed:
                 return None
             return str(out)
         except Exception as exc:
-            self._log.error("dual-track mux error", error=str(exc))
+            self._log.error("dual-track mux error", error=scrub_db_error_text(exc))
             return None
 
     # ------------------------------------------------------------------ #
@@ -625,7 +625,7 @@ class CommentaryAudioFeed:
         try:
             fd = os.open(fifo_path, os.O_RDWR | os.O_NONBLOCK)
         except OSError as exc:
-            self._log.error("cannot open track FIFO", language=language, error=str(exc))
+            self._log.error("cannot open track FIFO", language=language, error=scrub_db_error_text(exc))
             return
         silence = b"\x00" * CHUNK_BYTES
         queue = self._track_queues[language]
@@ -656,7 +656,7 @@ class CommentaryAudioFeed:
                     raise
                 time.sleep(CHUNK_SECONDS)
         except Exception as exc:
-            self._log.error("track writer loop failed", language=language, error=str(exc))
+            self._log.error("track writer loop failed", language=language, error=scrub_db_error_text(exc))
         finally:
             try:
                 if fd >= 0:
@@ -689,7 +689,7 @@ class CommentaryAudioFeed:
             # (FFmpeg) attaches and drains.
             fd = os.open(self.fifo_path, os.O_RDWR | os.O_NONBLOCK)
         except OSError as exc:
-            self._log.error("cannot open commentary FIFO", error=str(exc))
+            self._log.error("cannot open commentary FIFO", error=scrub_db_error_text(exc))
             return
         silence = b"\x00" * CHUNK_BYTES
         try:
@@ -722,7 +722,7 @@ class CommentaryAudioFeed:
                 # pace the stream: one CHUNK_SECONDS chunk per tick
                 time.sleep(CHUNK_SECONDS)
         except Exception as exc:  # never kill the thread silently
-            self._log.error("commentary writer loop failed", error=str(exc))
+            self._log.error("commentary writer loop failed", error=scrub_db_error_text(exc))
         finally:
             try:
                 if fd >= 0:

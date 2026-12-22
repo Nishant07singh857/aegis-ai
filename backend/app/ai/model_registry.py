@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from .base import LLMProvider, ProviderUnavailableError
+from ..db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 log = logging.getLogger("aegis.ai.registry")
 
@@ -168,8 +169,8 @@ class RegisteredModelProvider(LLMProvider):
             text = (gen(prompt, **kwargs) or "").strip()
         except Exception as e:
             raise ProviderUnavailableError(
-                f"Self-trained model '{self._registered.name}' inference failed: {e}"
-            ) from e
+                f"Self-trained model '{self._registered.name}' inference failed: {scrub_db_error_text(e)}"
+            ) from scrubbed_exception(e)
         if not text:
             raise ProviderUnavailableError(
                 f"Self-trained model '{self._registered.name}' returned empty text."

@@ -27,6 +27,7 @@ from peft import (
 )
 
 from .dataset_builder import CommentaryDataset, DataFormat
+from .....db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.finetune.trainer")
 
@@ -501,7 +502,7 @@ class CommentaryTrainer:
             return True
             
         except Exception as e:
-            self._log.error(f"Failed to load model: {e}")
+            self._log.error(f"Failed to load model: {scrub_db_error_text(e)}")
             return False
     
     def merge_and_save(self, output_path: str) -> bool:
@@ -523,7 +524,7 @@ class CommentaryTrainer:
             return True
             
         except Exception as e:
-            self._log.error(f"Failed to merge model: {e}")
+            self._log.error(f"Failed to merge model: {scrub_db_error_text(e)}")
             return False
     
     def get_stats(self) -> Dict[str, Any]:

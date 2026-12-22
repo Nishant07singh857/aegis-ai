@@ -46,6 +46,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.director_service import (
     DirectorModeError,
     SuggestionNotFoundError,
@@ -93,7 +94,7 @@ def _graphics_mode_conflict() -> HTTPException:
 def _suggestion_not_found(exc: SuggestionNotFoundError) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail=str(exc),
+        detail=client_error_detail(exc, fallback="Director suggestion not found."),
     )
 
 
@@ -285,7 +286,7 @@ async def grab_clone_control(
     except DirectorModeError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
+            detail=client_error_detail(exc, fallback="Director mode conflict."),
         )
 
 
@@ -339,7 +340,7 @@ async def set_director_camera(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid camera selection.")
         )
     except DirectorModeError:
         raise _mode_conflict()

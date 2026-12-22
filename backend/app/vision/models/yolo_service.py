@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.yolo")
 
@@ -256,7 +257,7 @@ class YOLOService:
             self._log.error("Ultralytics not installed")
             return False
         except Exception as e:
-            self._log.error(f"Failed to load YOLO model: {e}")
+            self._log.error(f"Failed to load YOLO model: {scrub_db_error_text(e)}")
             self._errors += 1
             return False
     
@@ -279,7 +280,7 @@ class YOLOService:
                 return True
                 
         except Exception as e:
-            self._log.error(f"Failed to load TensorRT model: {e}")
+            self._log.error(f"Failed to load TensorRT model: {scrub_db_error_text(e)}")
             return False
     
     def export_tensorrt(self, output_path: str, fp16: bool = True) -> bool:
@@ -301,7 +302,7 @@ class YOLOService:
                 return True
                 
         except Exception as e:
-            self._log.error(f"TensorRT export failed: {e}")
+            self._log.error(f"TensorRT export failed: {scrub_db_error_text(e)}")
             return False
     
     def _warmup(self) -> None:
@@ -322,7 +323,7 @@ class YOLOService:
             self._log.debug(f"Model warmed up ({self.config.warmup_iterations} iterations)")
             
         except Exception as e:
-            self._log.warning(f"Warmup failed: {e}")
+            self._log.warning(f"Warmup failed: {scrub_db_error_text(e)}")
     
     def unload_model(self) -> None:
         """Unload model and free memory"""
@@ -419,7 +420,7 @@ class YOLOService:
             )
             
         except Exception as e:
-            self._log.error(f"Inference error: {e}")
+            self._log.error(f"Inference error: {scrub_db_error_text(e)}")
             self._errors += 1
             
             return YOLOResult(
@@ -472,7 +473,7 @@ class YOLOService:
             )
             
         except Exception as e:
-            self._log.error(f"Tracking error: {e}")
+            self._log.error(f"Tracking error: {scrub_db_error_text(e)}")
             self._errors += 1
             return YOLOResult(model_name=self.model_name)
     

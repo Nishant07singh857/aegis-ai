@@ -42,6 +42,7 @@ from typing import Callable, Iterable, Iterator, Optional, Union
 
 import numpy as np
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.datasets.recorder")
 
@@ -320,7 +321,7 @@ def main(argv: Optional[list] = None) -> int:
             frame_size=(args.width, args.height),
         )
     except RuntimeError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"ERROR: {scrub_db_error_text(exc)}", file=sys.stderr)
         return 1
     print(f"Wrote {result.video_path} ({result.frames_written} frames, "
           f"{result.avg_fps:.1f} avg fps)")

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.ml.survival")
 
@@ -163,7 +164,7 @@ class SurvivalModel:
             self.scaler = data.get("scaler")
             return True
         except Exception as e:
-            self._log.error(f"Failed to load model: {e}")
+            self._log.error(f"Failed to load model: {scrub_db_error_text(e)}")
             return False
     
     def predict(self, features: SurvivalFeatures) -> SurvivalPrediction:

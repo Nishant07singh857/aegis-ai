@@ -10,6 +10,8 @@ import time
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass
 import structlog
+
+from ...db.error_scrub import scrub_db_error_text
 import torch
 
 from .model import FightDetectionModel
@@ -174,13 +176,13 @@ class ModelExporter:
             )
             
         except Exception as e:
-            logger.error(f"TorchScript export failed: {e}")
+            logger.error(f"TorchScript export failed: {scrub_db_error_text(e)}")
             return ExportResult(
                 format="torchscript",
                 path="",
                 export_time=time.time() - start_time,
                 success=False,
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
     
     def _export_onnx(self, model: FightDetectionModel) -> ExportResult:
@@ -249,13 +251,13 @@ class ModelExporter:
             )
             
         except Exception as e:
-            logger.error(f"ONNX export failed: {e}")
+            logger.error(f"ONNX export failed: {scrub_db_error_text(e)}")
             return ExportResult(
                 format="onnx",
                 path="",
                 export_time=time.time() - start_time,
                 success=False,
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
     
     def _export_tensorrt(self, model: FightDetectionModel) -> ExportResult:
@@ -338,13 +340,13 @@ class ModelExporter:
                 error="TensorRT not installed",
             )
         except Exception as e:
-            logger.error(f"TensorRT export failed: {e}")
+            logger.error(f"TensorRT export failed: {scrub_db_error_text(e)}")
             return ExportResult(
                 format="tensorrt",
                 path="",
                 export_time=time.time() - start_time,
                 success=False,
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
     
     def _export_coreml(self, model: FightDetectionModel) -> ExportResult:
@@ -402,13 +404,13 @@ class ModelExporter:
                 error="coremltools not installed",
             )
         except Exception as e:
-            logger.error(f"CoreML export failed: {e}")
+            logger.error(f"CoreML export failed: {scrub_db_error_text(e)}")
             return ExportResult(
                 format="coreml",
                 path="",
                 export_time=time.time() - start_time,
                 success=False,
-                error=str(e),
+                error=scrub_db_error_text(e),
             )
     
     def get_stats(self) -> Dict[str, Any]:

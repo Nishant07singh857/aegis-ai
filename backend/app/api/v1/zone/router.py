@@ -18,6 +18,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.zone import InvalidZoneStateError, zone_service
 
 from .schemas import ZonePhasesRequest, ZoneState
@@ -41,7 +42,7 @@ async def set_phases(
         )
     except InvalidZoneStateError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid zone phases.")
         ) from exc
 
 
@@ -51,7 +52,7 @@ async def advance(user: TokenPayload = Depends(require_operator)):
         return await zone_service.advance(updated_by=user.username)
     except InvalidZoneStateError as exc:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            status_code=status.HTTP_409_CONFLICT, detail=client_error_detail(exc, fallback="Invalid zone transition.")
         ) from exc
 
 
@@ -61,5 +62,5 @@ async def reset(user: TokenPayload = Depends(require_operator)):
         return await zone_service.reset(updated_by=user.username)
     except InvalidZoneStateError as exc:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            status_code=status.HTTP_409_CONFLICT, detail=client_error_detail(exc, fallback="Invalid zone transition.")
         ) from exc

@@ -24,6 +24,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 from .trained_detector import (
     DEFAULT_CLASSES,
     KILLFEED_RFDETR_CLASSES,
@@ -211,7 +213,7 @@ class VisionModelRegistry:
                 "trained_model_load_failed",
                 path=str(model_path),
                 error_type=type(exc).__name__,
-                error=str(exc)[:300],
+                error=scrub_db_error_text(exc)[:300],
                 detail=(
                     "model file exists but could not be loaded "
                     "(corrupt, unreadable, or incompatible) — "

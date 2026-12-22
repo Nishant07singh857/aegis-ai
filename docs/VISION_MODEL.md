@@ -114,8 +114,13 @@ runs as uid 10001, so the file must be world-readable
 (`chmod a+r backend/models/best.onnx`); and both backend Dockerfiles
 install a pinned `onnxruntime` wheel (only that — not the full `ml`
 extra with torch/ultralytics/paddle, which the ONNX path never
-imports), because `onnxruntime` is listed in the `ml` extra but never
-declared as a dependency, so it is absent from `poetry.lock`.
+imports). `onnxruntime==1.20.1` is declared in `backend/pyproject.toml`
+as an optional dependency in the `ml` extra and present in
+`backend/poetry.lock` (Phase 42; before that it was named in the extra
+without a declaration, so the extra did not provide it), but the
+images are built without extras, so they add the single pinned wheel
+directly. The Dockerfiles' `ONNXRUNTIME_VERSION` default (1.20.1) must
+stay in sync with the pyproject pin; no compose file overrides it.
 
 ## Configuration reference
 
@@ -130,12 +135,13 @@ declared as a dependency, so it is absent from `poetry.lock`.
 
 Runtime deps (all free, CPU-only): `onnxruntime` + OpenCV, both
 imported lazily; importing `app.ml` without them works fine. OpenCV
-(`opencv-python-headless`) is a core backend dependency. `onnxruntime`
-is named in the `ml` extra but never declared as a dependency, so it
-is absent from `poetry.lock` and installing the extra does not provide
-it — the Dockerfiles install a pinned `onnxruntime` wheel directly
-(see Docker / compose above), and on bare metal you must install
-`onnxruntime` yourself.
+(`opencv-python-headless`) is a core backend dependency.
+`onnxruntime==1.20.1` is declared as an optional dependency in the
+`ml` extra and locked in `backend/poetry.lock` (Phase 42), so on bare
+metal `poetry install --extras ml` provides it (along with the heavy
+torch/paddle stack). The Dockerfiles still install the single pinned
+`onnxruntime` wheel directly because the images are built without
+extras (see Docker / compose above).
 
 ## Fallback chain
 

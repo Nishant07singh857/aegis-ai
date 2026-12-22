@@ -15,6 +15,8 @@ from typing import List
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 logger = structlog.get_logger("aegis.audio.profanity")
 
 # Curated list — common broadcast-unsafe terms only (kept deliberately
@@ -77,5 +79,5 @@ def filter_profanity(text: str) -> FilterResult:
             return FilterResult(text=cleaned, filtered=True, matches=found)
         return FilterResult(text=text)
     except Exception as exc:  # never crash the commentary path
-        logger.error("profanity filter failed; passing text through", error=str(exc))
+        logger.error("profanity filter failed; passing text through", error=scrub_db_error_text(exc))
         return FilterResult(text=text or "")

@@ -671,7 +671,7 @@ Keep it informative but casual. Bridge the silence naturally.
             )
             text = heuristic.generate(prompt)
         except Exception as e:
-            self._log.error(f"Template fallback failed: {e}")
+            self._log.error(f"Template fallback failed: {scrub_db_error_text(e)}")
             return None
 
         self._last_generation_source = "heuristic-template"

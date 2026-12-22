@@ -62,6 +62,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 from .registry import get_registry
 from .trained_detector import KILLFEED_RFDETR_CLASSES
 
@@ -205,7 +207,7 @@ def _make_hybrid_detector(base_cls, name: str, trained: Any,
                     self._trained_failures += 1
                     logger.warning(
                         "hybrid_trained_failed",
-                        error=str(exc)[:200],
+                        error=scrub_db_error_text(exc)[:200],
                         action="heuristic_fallback",
                     )
                     mresult = None

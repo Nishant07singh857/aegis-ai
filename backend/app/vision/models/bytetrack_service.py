@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, field
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.bytetrack")
 
@@ -176,7 +177,7 @@ class ByteTrackService:
             self._is_initialized = True
             return True
         except Exception as e:
-            self._log.error(f"Failed to initialize ByteTrack: {e}")
+            self._log.error(f"Failed to initialize ByteTrack: {scrub_db_error_text(e)}")
             return False
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -217,7 +218,7 @@ class ByteTrackService:
                     tracked = self._update_tracks(tracks, detections, frame_shape)
                     
                 except Exception as e:
-                    self._log.error(f"Tracking error: {e}")
+                    self._log.error(f"Tracking error: {scrub_db_error_text(e)}")
                     tracked = self._simple_track(detections, frame_shape)
             else:
                 tracked = self._simple_track(detections, frame_shape)

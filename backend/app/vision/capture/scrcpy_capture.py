@@ -31,6 +31,8 @@ from typing import Optional
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
+
 # NOTE: cv2 is imported at module top on purpose, so OpenCV's import-time
 # initialization happens in the main thread rather than lazily inside a
 # worker thread (safer for threaded VideoCapture use).
@@ -127,7 +129,7 @@ class ScrcpyCapture:
             )
         except OSError as exc:
             self.stop()
-            raise RuntimeError(f"Failed to launch scrcpy: {exc}") from exc
+            raise RuntimeError(f"Failed to launch scrcpy: {scrub_db_error_text(exc)}") from scrubbed_exception(exc)
 
         # Give scrcpy a moment; fail fast with its own stderr when it exits.
         time.sleep(2.0)
@@ -137,7 +139,7 @@ class ScrcpyCapture:
             self.stop()
             raise RuntimeError(
                 f"scrcpy exited immediately for device '{self.serial}'. "
-                f"Is the device connected (adb devices)? scrcpy said: {err}"
+                f"Is the device connected (adb devices)? scrcpy said: {scrub_db_error_text(err)}"
             )
 
     def stop(self) -> None:
@@ -220,7 +222,7 @@ class ScrcpyCapture:
                     self._latest_frame = frame
                 self._frames_read += 1
         except Exception as exc:  # never kill the process on decode errors
-            self._log.error("scrcpy reader error", error=str(exc))
+            self._log.error("scrcpy reader error", error=scrub_db_error_text(exc))
         finally:
             try:
                 if cap is not None:

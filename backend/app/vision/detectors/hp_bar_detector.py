@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.hp_bar")
 
@@ -303,7 +304,7 @@ class HPBarDetector(BaseDetector):
         except ImportError:
             self._log.warning("OpenCV not available")
         except Exception as e:
-            self._log.error(f"HP bar detection error: {e}")
+            self._log.error(f"HP bar detection error: {scrub_db_error_text(e)}")
         
         return hp_infos
     

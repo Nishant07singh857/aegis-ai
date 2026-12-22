@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventRecord
 
@@ -229,7 +231,7 @@ class StorytellerAgent(BaseAgent):
                     if ctx.get("rivalry_name"):
                         body += f" Rivalry: {ctx['rivalry_name']}."
             except Exception as exc:
-                self._log.warning("rivalry context failed", error=str(exc))
+                self._log.warning("rivalry context failed", error=scrub_db_error_text(exc))
 
         confidence = min(0.95, 0.5 + 0.05 * total)
         return self._story(
@@ -278,7 +280,7 @@ class StorytellerAgent(BaseAgent):
                         }
                     )
             except Exception as exc:
-                self._log.warning("winner predictor failed", error=str(exc))
+                self._log.warning("winner predictor failed", error=scrub_db_error_text(exc))
                 probabilities = []
 
         if not probabilities:
@@ -587,7 +589,7 @@ class StorytellerAgent(BaseAgent):
                 if recent:
                     data["detector_comebacks"] = len(recent)
             except Exception as exc:
-                self._log.warning("comeback detector read failed", error=str(exc))
+                self._log.warning("comeback detector read failed", error=scrub_db_error_text(exc))
 
         return self._story(
             StoryType.COMEBACK,
@@ -661,7 +663,7 @@ class StorytellerAgent(BaseAgent):
                     )
             except Exception as exc:
                 self._log.warning(
-                    "story generation failed", type=story_type.value, error=str(exc)
+                    "story generation failed", type=story_type.value, error=scrub_db_error_text(exc)
                 )
                 story = None
 

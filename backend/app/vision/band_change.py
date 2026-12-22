@@ -76,6 +76,8 @@ from typing import Dict, Optional
 import numpy as np
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 try:  # same geometry the detector scans — never a private copy that can drift
     from .detectors.killfeed import DEFAULT_KILL_FEED_REGION
 except Exception:  # pragma: no cover - repo-layout guard
@@ -156,7 +158,7 @@ class BandChangeFilter:
                 sig[r, 4] = min(b, d) * 2.0
             return sig
         except Exception as exc:  # conservative: caller parses
-            log.warning("band_signature_failed", error=str(exc)[:160])
+            log.warning("band_signature_failed", error=scrub_db_error_text(exc)[:160])
             return None
 
     @staticmethod
@@ -196,7 +198,7 @@ class BandChangeFilter:
             )
         except Exception as exc:  # never let the filter suppress a parse
             log.warning("band_observe_failed", feed_key=feed_key,
-                        error=str(exc)[:160])
+                        error=scrub_db_error_text(exc)[:160])
             return True
 
     def reset(self, feed_key: Optional[str] = None) -> None:

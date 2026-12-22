@@ -48,15 +48,16 @@ USER aegis
 # Dev dependencies are included (the dev compose stack needs pytest etc.).
 RUN poetry install --no-root
 
-# Trained-model runtime: onnxruntime ONLY (Phase 41 Batch 5b, QA F-1).
-# pyproject's `ml` extra lists onnxruntime but never declares it as a
-# dependency, so it is absent from poetry.lock and `poetry install
-# --extras ml` would not provide it — and the full extra would drag in
-# torch/ultralytics/paddlepaddle (GBs) that the ONNX killfeed path never
-# imports. Installing the single pinned wheel into the venv is the
-# minimal honest fix; declare it in pyproject + relock as a follow-up.
-# 1.20.1: py3.11 wheel, opset-17 model support, numpy>=1.21.6 satisfied
-# by the locked numpy 1.26.4 (no silent numpy upgrade). Without this the
+# Trained-model runtime: onnxruntime ONLY (Phase 41 Batch 5b, QA F-1;
+# declared + locked Phase 42). pyproject declares onnxruntime==1.20.1
+# as an optional dependency in the `ml` extra and poetry.lock carries
+# it, but this image runs `poetry install` without `--extras ml` — the
+# full extra would drag in torch/ultralytics/paddlepaddle (GBs) that
+# the ONNX killfeed path never imports. Installing the single pinned
+# wheel into the venv instead; ONNXRUNTIME_VERSION must stay in sync
+# with the pyproject pin. 1.20.1: py3.11 wheel, opset-17 model support,
+# numpy>=1.21.6 satisfied by the locked numpy 1.26.4 (no silent numpy
+# upgrade). Without this the
 # registry logs "onnxruntime_missing" and stays heuristic even with the
 # model mounted. Override with --build-arg ONNXRUNTIME_VERSION=...
 ARG ONNXRUNTIME_VERSION=1.20.1

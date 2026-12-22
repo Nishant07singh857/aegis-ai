@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import structlog
+from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 logger = structlog.get_logger("aegis.preshow")
 
@@ -110,8 +111,8 @@ class PreshowService:
         except (ValueError, TypeError) as exc:
             raise InvalidPreshowStepError(
                 f"Invalid countdown target {target_iso!r}: must be an ISO-8601 "
-                f"timestamp ({exc})."
-            ) from exc
+                f"timestamp ({scrub_db_error_text(exc)})."
+            ) from scrubbed_exception(exc)
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         async with self._lock:

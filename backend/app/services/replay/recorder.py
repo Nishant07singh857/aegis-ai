@@ -330,7 +330,7 @@ class ISORecorder:
             except asyncio.CancelledError:
                 break
             except Exception as exc:  # pragma: no cover - loop must survive
-                logger.warning("iso_recorder_loop_error", error=str(exc)[:200])
+                logger.warning("iso_recorder_loop_error", error=scrub_db_error_text(exc)[:200])
             await asyncio.sleep(interval)
 
     def _note_no_frame(self, feed_id: str) -> None:
@@ -481,7 +481,7 @@ class ISORecorder:
         try:
             seg.sidecar_path.write_text(json.dumps(data, indent=2))
         except OSError as exc:
-            logger.warning("iso_sidecar_write_failed", file=str(seg.sidecar_path), error=str(exc)[:200])
+            logger.warning("iso_sidecar_write_failed", file=str(seg.sidecar_path), error=scrub_db_error_text(exc)[:200])
 
     # ── storage cap ────────────────────────────────────────────
 

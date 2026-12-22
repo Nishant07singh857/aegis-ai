@@ -2,6 +2,8 @@ import os
 import subprocess
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 logger = structlog.get_logger("aegis.training.batch")
 
 # User provided massive tournament VODs (Each 5+ hours, 6 matches per stream!)
@@ -31,7 +33,7 @@ def run_batch():
             subprocess.run(cmd, check=True)
             logger.info(f"Successfully finished processing {match['id']}")
         except subprocess.CalledProcessError as e:
-            logger.error(f"Failed to process {match['id']}", error=str(e))
+            logger.error(f"Failed to process {match['id']}", error=scrub_db_error_text(e))
             
     logger.info("Batch Collection and Smart Filtration Complete! All clean data is in dataset/frames/")
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.api.v1.teams.service import TeamService
 from app.services.ceremony import (
     InvalidCeremonyTransitionError,
@@ -36,7 +37,7 @@ router = APIRouter(prefix="/ceremony", tags=["Ceremony"])
 
 def _transition_error(exc: InvalidCeremonyTransitionError) -> HTTPException:
     return HTTPException(
-        status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        status_code=status.HTTP_409_CONFLICT, detail=client_error_detail(exc, fallback="Invalid ceremony transition.")
     )
 
 
@@ -74,7 +75,7 @@ async def start(
         # conflict; everything else is a 409.
         if "without a winner" in str(exc):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Ceremony cannot start without a winner.")
             ) from exc
         raise _transition_error(exc) from exc
 

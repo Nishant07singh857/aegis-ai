@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import asyncio
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.models")
 
@@ -223,7 +224,7 @@ class ModelLoader:
                     
             except Exception as e:
                 model_info.status = ModelStatus.ERROR
-                self._log.error(f"Failed to load {model_name}: {e}")
+                self._log.error(f"Failed to load {model_name}: {scrub_db_error_text(e)}")
         
         return None
     
@@ -316,7 +317,7 @@ class ModelLoader:
             self._log.debug(f"Model warmed up: {model_name}")
             
         except Exception as e:
-            self._log.warning(f"Model warm-up failed: {model_name} - {e}")
+            self._log.warning(f"Model warm-up failed: {model_name} - {scrub_db_error_text(e)}")
     
     async def unload_model(self, model_name: str) -> bool:
         """Unload a model from memory"""

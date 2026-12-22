@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
 
 logger = structlog.get_logger("aegis.ml.fight_outcome")
 
@@ -282,7 +283,7 @@ class FightOutcomeModel:
             return True
             
         except Exception as e:
-            self._log.error(f"Failed to load model: {e}")
+            self._log.error(f"Failed to load model: {scrub_db_error_text(e)}")
             return False
     
     def save(self, path: str) -> bool:
@@ -302,7 +303,7 @@ class FightOutcomeModel:
             return True
             
         except Exception as e:
-            self._log.error(f"Failed to save model: {e}")
+            self._log.error(f"Failed to save model: {scrub_db_error_text(e)}")
             return False
     
     def predict(self, features: FightFeatures) -> OutcomePrediction:
@@ -360,11 +361,11 @@ class FightOutcomeModel:
                 # returned 0.5/0.5 + TEAM_A_WIN as a normal result.
                 # A failed model prediction is unavailable, not 50/50.
                 self._total_predictions -= 1
-                self._log.error(f"Prediction error: {e}")
+                self._log.error(f"Prediction error: {scrub_db_error_text(e)}")
                 raise FightOutcomeUnavailable(
                     f"Loaded fight-outcome model failed to predict "
-                    f"fight {features.fight_id!r}: {e}"
-                ) from e
+                    f"fight {features.fight_id!r}: {scrub_db_error_text(e)}"
+                ) from scrubbed_exception(e)
         else:
             # Explicit rule-based heuristic fallback (labelled as such)
             model_name = "fight_outcome_rule_based_heuristic"

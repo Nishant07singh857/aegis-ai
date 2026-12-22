@@ -561,11 +561,32 @@ def authenticate_token_or_key(
 #: JWT revocation — now uses the full normalized identity set
 #: {ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username} via
 #: ``operator_identity_set()`` / ``is_operator_identity()`` below.
-#: Honest residual: if the derived username collided at seed time the
-#: seeded row is ``<derived>-N`` (suffix loop in ``_seed_first_admin``),
-#: which the login gate cannot know without a DB lookup; the email
-#: JWT claim still revokes that account's tokens under the
-#: kill-switch, and its DB lockout still applies to password guesses.
+#: Phase 42 (collision-suffix residual): if the derived username
+#: collided at seed time the seeded row is ``<derived>-N`` (suffix loop
+#: in ``_seed_first_admin``, N >= 2). The sync login gate cannot know
+#: which N the loop took without a DB lookup, so ``is_operator_identity``
+#: treats the whole canonical ``<derived>-N`` family as operator
+#: identity — a reserved namespace. Tradeoff, deliberate: a
+#: legitimately-existing unrelated ``<derived>-2`` user is gated
+#: exactly like a legit ``<derived>`` user already was (blocked only
+#: while the operator is locked / kill-switched, its failures count
+#: toward the operator counter, its JWT is revoked under the
+#: kill-switch). The alternative — letting the actual seeded admin
+#: bypass both controls under its collision name — is worse.
+#: ``<derived>-1`` / ``<derived>-02`` are never minted by the seed
+#: loop and stay ordinary identities.
+#: Phase 42 (ADMIN_EMAIL-changed residual): the seed path returns
+#: early when any admin exists, so changing ADMIN_EMAIL after seeding
+#: silently orphaned the seeded row (seed-time password, outside the
+#: identity set). The seeded admin is the only ``is_superuser=True``
+#: DB row the app creates (user creation always sets False), so the
+#: checked token paths re-validate that row's email against the
+#: configured ADMIN_EMAIL (``_seeded_admin_email_mismatch``) and fail
+#: closed + log loudly on mismatch; ``validate_seeded_admin_email``
+#: is the same check for the startup/seed path and registers the
+#: row's actual identities as learned operator identities so the sync
+#: login gate covers them too. API-created admins
+#: (``is_superuser=False``) are unaffected.
 OPERATOR_USER_ID = "operator"
 
 OPERATOR_LOCKOUT_THRESHOLD = 5
@@ -594,8 +615,9 @@ def seeded_admin_username(email=None) -> Optional[str]:
     alphanumerics / ``-`` / ``_``, truncated to 100 chars, ``"admin"``
     when nothing survives. Returns None when no email is configured
     (seeding never runs, so no derived identity exists to gate). The
-    seed-time collision suffix (``<derived>-2`` …) is NOT included —
-    see the residual note above OPERATOR_USER_ID.
+    seed-time collision suffix (``<derived>-2`` …) is not part of the
+    derived name itself; ``is_operator_identity`` gates that family —
+    see the Phase 42 note above OPERATOR_USER_ID.
     """
     normalized = _normalize_identity(
         settings.ADMIN_EMAIL if email is None else email
@@ -607,16 +629,38 @@ def seeded_admin_username(email=None) -> Optional[str]:
     )[:100] or "admin"
 
 
-def operator_identity_set() -> frozenset:
-    """Full normalized operator/seeded-admin identity set.
+#: Phase 42: seeded-admin identities learned from the DB row itself
+#: (actual collision-suffixed username, and — when ADMIN_EMAIL was
+#: changed after seeding — the orphaned row's username/email).
+#: Populated by ``validate_seeded_admin_email`` (startup/seed path)
+#: and by ``_seeded_admin_email_mismatch`` (checked token paths).
+#: Monotonic for the process lifetime, like the revoked-key registry:
+#: a learned identity stays gated until restart, which is the
+#: fail-closed direction if config/row are fixed mid-process.
+_LEARNED_OPERATOR_IDENTITIES: set = set()
+_LEARNED_OPERATOR_LOCK = threading.Lock()
 
+
+def _register_learned_operator_identities(*identities) -> None:
+    normalized = {_normalize_identity(i) for i in identities}
+    normalized.discard("")
+    if normalized:
+        with _LEARNED_OPERATOR_LOCK:
+            _LEARNED_OPERATOR_IDENTITIES.update(normalized)
+
+
+def clear_learned_operator_identities_for_tests() -> None:
+    """TEST SUPPORT ONLY — forget learned seeded-admin identities."""
+    with _LEARNED_OPERATOR_LOCK:
+        _LEARNED_OPERATOR_IDENTITIES.clear()
+
+
+def _configured_operator_identity_set() -> frozenset:
+    """Operator identities derivable from current config alone:
     {ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username}, each
-    strip().lower()-normalized, empties dropped. These are every name
-    DB auth would match against the seeded admin row (email OR
-    username) plus the settings operator name, all sharing
-    ADMIN_PASSWORD — so lockout, kill-switch and JWT revocation must
-    treat them as ONE identity.
-    """
+    strip().lower()-normalized, empties dropped. Excludes learned
+    identities — see ``_is_configured_operator_identity`` for why the
+    distinction matters."""
     identities = {
         _normalize_identity(settings.ADMIN_USERNAME),
         _normalize_identity(getattr(settings, "ADMIN_EMAIL", None)),
@@ -626,11 +670,96 @@ def operator_identity_set() -> frozenset:
     return frozenset(identities)
 
 
+def operator_identity_set() -> frozenset:
+    """Full normalized operator/seeded-admin identity set.
+
+    {ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username} plus any
+    learned seeded-admin identities (Phase 42, above), each
+    strip().lower()-normalized, empties dropped. These are every name
+    DB auth would match against the seeded admin row (email OR
+    username) plus the settings operator name, all sharing
+    ADMIN_PASSWORD — so lockout, kill-switch and JWT revocation must
+    treat them as ONE identity. The collision-suffix family
+    (``<derived>-N``) is not enumerable here; ``is_operator_identity``
+    checks it separately.
+    """
+    identities = set(_configured_operator_identity_set())
+    with _LEARNED_OPERATOR_LOCK:
+        identities.update(_LEARNED_OPERATOR_IDENTITIES)
+    return frozenset(identities)
+
+
+def _is_collision_suffix_identity(normalized: str) -> bool:
+    """True for ``<derived>-N`` in exactly the shapes the seed loop
+    mints: N >= 2, canonical decimal (no leading zeros), bounded
+    length (a longer digit run cannot be a real collision count and
+    must not reach int())."""
+    derived = seeded_admin_username()
+    if not derived or not normalized.startswith(derived + "-"):
+        return False
+    suffix = normalized[len(derived) + 1:]
+    return (
+        1 <= len(suffix) <= 9
+        and suffix.isascii()
+        and suffix.isdigit()
+        and suffix[0] != "0"
+        and int(suffix) >= 2
+    )
+
+
 def is_operator_identity(identity) -> bool:
     """True when ``identity`` names the operator / seeded admin under
-    DB-auth normalization (case/whitespace variants included)."""
+    DB-auth normalization (case/whitespace variants included), the
+    collision-suffix family ``<derived>-N`` included (Phase 42)."""
     normalized = _normalize_identity(identity)
-    return bool(normalized) and normalized in operator_identity_set()
+    return bool(normalized) and (
+        normalized in operator_identity_set()
+        or _is_collision_suffix_identity(normalized)
+    )
+
+
+def _is_configured_operator_identity(identity) -> bool:
+    """``is_operator_identity`` minus learned identities: True only
+    when ``identity`` is derivable from current config (ADMIN_USERNAME,
+    ADMIN_EMAIL, seeded derived username, or its collision-suffix
+    family).
+
+    Phase 42 QA (F2): a learned identity proves only that a superuser
+    row once carried that name — after an ADMIN_EMAIL change it is
+    exactly the orphaned row's name, so it must never serve as proof
+    that the row still matches ADMIN_EMAIL. Callers that need that
+    proof (the legacy-token cheap exit in
+    ``_seeded_admin_email_mismatch``) use this predicate and let
+    learned-only identities fall through to the DB row check."""
+    normalized = _normalize_identity(identity)
+    return bool(normalized) and (
+        normalized in _configured_operator_identity_set()
+        or _is_collision_suffix_identity(normalized)
+    )
+
+
+def is_seeded_operator_row(db_user) -> bool:
+    """True when a DB user row IS the actual seeded operator row.
+
+    Same predicate ``validate_seeded_admin_email`` enforces: the
+    seeded admin is the only ``is_superuser=True`` row the app
+    creates, AND its email must still match the configured
+    ADMIN_EMAIL (normalized). Either half alone is not enough — an
+    API-created admin (``is_superuser=False``) that happens to sit in
+    the reserved ``<derived>-N`` namespace, or a superuser row
+    orphaned by an ADMIN_EMAIL change, is a distinct account.
+
+    Phase 42 QA (F1): only this row's successful DB login may reset
+    the operator failure counter (app/main.py login). Resetting on
+    any operator-identity-shaped username/email let a legit distinct
+    ``<derived>-2`` account's login clear failures banked against
+    the operator, reopening the guess budget."""
+    configured = _normalize_identity(getattr(settings, "ADMIN_EMAIL", None))
+    return bool(
+        configured
+        and getattr(db_user, "is_superuser", False)
+        and _normalize_identity(getattr(db_user, "email", None)) == configured
+    )
 
 
 def is_operator_principal(payload) -> bool:
@@ -666,10 +795,11 @@ def operator_lockout_remaining() -> int:
 
 
 def reset_operator_lockout() -> None:
-    """Clear operator lockout state after a successful login under ANY
-    operator identity (settings credential or seeded DB admin alias),
-    so failures banked against one alias do not linger after the
-    legitimate owner signs in through another."""
+    """Clear operator lockout state after a successful operator login
+    (settings credential, or the actual seeded DB admin row — see
+    ``is_seeded_operator_row``; Phase 42 QA F1), so failures banked
+    against one alias do not linger after the legitimate owner signs
+    in through another."""
     global _operator_failed_attempts, _operator_locked_until
     with _OPERATOR_LOCK:
         _operator_failed_attempts = 0
@@ -689,6 +819,160 @@ async def _db_user_is_active(user_id: str) -> Optional[bool]:
             select(User.is_active).where(User.id == user_id)
         )
         return result.scalar_one_or_none()
+
+
+async def _db_superuser_row(user_id: str):
+    """(username, email) of the DB row ``user_id`` when it is a
+    superuser row, else None. The seeded first admin is the only
+    ``is_superuser=True`` row the app creates (``UserService`` always
+    writes False and no patch path sets it), so a superuser row IS
+    the seeded admin for ADMIN_EMAIL re-validation purposes."""
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(User.username, User.email).where(
+                User.id == user_id, User.is_superuser.is_(True)
+            )
+        )
+        row = result.first()
+        return (row[0], row[1]) if row is not None else None
+
+
+def _log_admin_email_mismatch() -> None:
+    # Loud, with the remedy, and WITHOUT either email value.
+    logger.error(
+        "ADMIN_EMAIL does not match the seeded admin (superuser) row: "
+        "ADMIN_EMAIL was changed after seeding, so the seeded account "
+        "is orphaned from the operator identity set. Its tokens are "
+        "rejected and its identities are gated as operator identities. "
+        "Restore ADMIN_EMAIL to the seeded value, or update the "
+        "seeded row's email/password in the database to match the "
+        "new ADMIN_EMAIL/ADMIN_PASSWORD, then restart."
+    )
+
+
+async def _seeded_admin_email_mismatch(payload) -> bool:
+    """Phase 42: True when ``payload`` belongs to the seeded superuser
+    row but the configured ADMIN_EMAIL no longer matches that row —
+    the account was orphaned by an ADMIN_EMAIL change after seeding
+    and must fail closed (its password is the seed-time
+    ADMIN_PASSWORD, which config may since have rotated away).
+
+    Cheap exits first, so ordinary traffic never pays the DB query:
+    no ADMIN_EMAIL configured (deliberate decommissioning of the
+    config credential — the seeded row then stands as a plain DB
+    account; startup validation still learns its identity), a
+    non-superuser token claim, an email claim already matching
+    ADMIN_EMAIL, or a legacy no-email token whose username is a
+    CONFIGURED operator identity (derived/collision/ADMIN_USERNAME —
+    names only the current ADMIN_EMAIL seeding could mint). Phase 42
+    QA (F2): a merely LEARNED identity does not take that exit — it
+    is learned precisely from a superuser row that may be the
+    orphan, so learned-only legacy tokens fall through to the row
+    check below (matching row passes, orphan rejected, API-created
+    admin passes). Only then is the row checked:
+    API-created admins (``is_superuser=False`` row) pass, a matching
+    superuser row passes (and its actual username is learned), a
+    mismatching superuser row is rejected + learned + logged loudly.
+    A DB failure on this check fails closed.
+    """
+    configured = _normalize_identity(getattr(settings, "ADMIN_EMAIL", None))
+    # is_superuser claim, or a legacy admin-role token minted without
+    # it (login mints both for the seeded row; either marks a token
+    # that could belong to it).
+    if not configured or not (
+        getattr(payload, "is_superuser", False)
+        or getattr(payload, "role", None) == "admin"
+    ):
+        return False
+    claim_email = _normalize_identity(getattr(payload, "email", None))
+    if claim_email == configured:
+        return False
+    if not claim_email and _is_configured_operator_identity(
+        getattr(payload, "username", None)
+    ):
+        # Genuine seeded-row legacy token (username minted from the
+        # current ADMIN_EMAIL): gated by the kill-switch via the
+        # identity set, no DB query needed. Learned-only usernames
+        # deliberately do NOT exit here (F2, above).
+        return False
+    try:
+        row = await _db_superuser_row(payload.user_id)
+    except Exception as e:
+        logger.warning(
+            "Seeded-admin ADMIN_EMAIL re-validation failed for "
+            "user_id=%s; failing closed (DB error: %s)\n%s",
+            payload.user_id,
+            scrub_db_error_text(e, secrets=[settings.DATABASE_URL]),
+            _scrubbed_traceback(e),
+        )
+        return True
+    if row is None:
+        return False  # not the seeded row (e.g. API-created admin)
+    username, email = row
+    _register_learned_operator_identities(username, email)
+    if _normalize_identity(email) == configured:
+        return False
+    _log_admin_email_mismatch()
+    return True
+
+
+async def validate_seeded_admin_email(session_factory=None) -> bool:
+    """Startup/seed-path ADMIN_EMAIL re-validation (Phase 42).
+
+    Call after first-admin seeding (app lifespan): every superuser
+    row's actual username/email is registered as a learned operator
+    identity (so the sync login gate covers the real collision
+    suffix and, on mismatch, the orphaned row), and a configured
+    ADMIN_EMAIL that differs from any superuser row email fails LOUDLY
+    (error log with the remedy; email values never logged).
+
+    Returns True only when validation actually passed: a superuser
+    row matches ADMIN_EMAIL, or no superuser row exists yet. Returns
+    False on mismatch, on a DB error (not validated — scrubbed
+    warning), and when ADMIN_EMAIL is unset while a superuser row
+    exists (identity learned for the kill-switch, but there is no
+    configured email to validate against). Never raises: startup
+    must not crash on this, and the checked token paths enforce the
+    mismatch per request regardless of whether this ran.
+    """
+    configured = _normalize_identity(getattr(settings, "ADMIN_EMAIL", None))
+    factory = session_factory or AsyncSessionLocal
+    try:
+        async with factory() as session:
+            result = await session.execute(
+                select(User.username, User.email).where(
+                    User.is_superuser.is_(True)
+                )
+            )
+            rows = [(row[0], row[1]) for row in result.all()]
+    except Exception as e:
+        logger.warning(
+            "Seeded-admin ADMIN_EMAIL validation could not run; the "
+            "seeded admin identity is NOT validated this process "
+            "(checked token paths still enforce a mismatch per "
+            "request). (DB error: %s)\n%s",
+            scrub_db_error_text(e, secrets=[settings.DATABASE_URL]),
+            _scrubbed_traceback(e),
+        )
+        return False
+    if not rows:
+        return True
+    for username, email in rows:
+        _register_learned_operator_identities(username, email)
+    if not configured:
+        logger.warning(
+            "ADMIN_EMAIL is unset but a seeded admin (superuser) row "
+            "exists: its identity is gated as an operator identity, "
+            "but there is no configured ADMIN_EMAIL to validate it "
+            "against."
+        )
+        return False
+    if any(_normalize_identity(email) != configured for _, email in rows):
+        # ANY mismatching superuser row is an orphaned seeded admin,
+        # even if another row matches.
+        _log_admin_email_mismatch()
+        return False
+    return True
 
 
 async def authenticate_checked(
@@ -729,6 +1013,11 @@ async def authenticate_checked(
         return None
     if payload.user_id == OPERATOR_USER_ID:
         return payload
+    if await _seeded_admin_email_mismatch(payload):
+        # Phase 42: ADMIN_EMAIL changed after seeding — the orphaned
+        # seeded superuser's token fails closed (logged loudly in
+        # the helper) instead of surviving outside the identity set.
+        return None
     try:
         is_active = await _db_user_is_active(payload.user_id)
     except Exception as e:
@@ -969,6 +1258,9 @@ async def authenticate_websocket(
             return None
         if payload.user_id == OPERATOR_USER_ID:
             return payload
+        if await _seeded_admin_email_mismatch(payload):
+            # Phase 42: same ADMIN_EMAIL-changed fail-closed as REST.
+            return None
         try:
             is_active = await _db_user_is_active(payload.user_id)
         except Exception as e:
@@ -1003,17 +1295,19 @@ def verify_admin_login(username: str, password: str) -> bool:
     Returns False when password login is not configured (ADMIN_PASSWORD
     unset) or the operator kill-switch is on — fail closed either way.
     Phase 41 (M-2) lockout: consecutive failures naming ANY operator
-    identity (ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username —
-    case/whitespace variants included, see ``operator_identity_set``)
+    identity (ADMIN_USERNAME, ADMIN_EMAIL, seeded derived username,
+    its collision-suffix family ``<derived>-N``, learned seeded-admin
+    identities — case/whitespace variants included, see
+    ``is_operator_identity``)
     lock operator login for OPERATOR_LOCKOUT_DURATION_SECONDS after
     OPERATOR_LOCKOUT_THRESHOLD attempts (mirrors the DB-user policy);
     while locked even the correct password is rejected and attempts do
     not extend the lock. Counting every alias against the ONE operator
     counter closes the guess-budget doubling where each alias (and the
     DB counter) granted its own fresh set of guesses at the shared
-    ADMIN_PASSWORD. A successful login through any alias resets the
-    counter (here for the settings credential; app/main.py login does
-    it for the seeded DB admin).
+    ADMIN_PASSWORD. A successful operator login resets the counter
+    (here for the settings credential; app/main.py login does it for
+    the actual seeded DB admin row only — Phase 42 QA F1).
     """
     global _operator_failed_attempts, _operator_locked_until
     if not settings.ADMIN_PASSWORD or operator_login_disabled():

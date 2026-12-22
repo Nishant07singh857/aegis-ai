@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import Enum
 from collections import deque
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.devices")
 
@@ -281,7 +282,7 @@ class DeviceManager:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self._log.error(f"Monitor error: {e}")
+                self._log.error(f"Monitor error: {scrub_db_error_text(e)}")
     
     async def _check_device_health(self, device: SpectatorDevice) -> None:
         """Check health of a single device"""

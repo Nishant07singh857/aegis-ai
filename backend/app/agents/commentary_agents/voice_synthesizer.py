@@ -40,6 +40,7 @@ from enum import Enum
 import structlog
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventRecord
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.voice")
 
@@ -444,7 +445,7 @@ class VoiceSynthesizer(BaseAgent):
                 return audio
             
         except Exception as e:
-            self._log.error(f"Synthesis failed: {e}")
+            self._log.error(f"Synthesis failed: {scrub_db_error_text(e)}")
 
         # Phase 22 fallback: live synthesis was configured (Piper) but
         # failed — substitute a pre-rendered generic line from the
@@ -509,7 +510,7 @@ class VoiceSynthesizer(BaseAgent):
                 engine_used=TTSEngine.PIPER,
             )
         except Exception as e:
-            self._log.error(f"Fallback pack lookup failed: {e}")
+            self._log.error(f"Fallback pack lookup failed: {scrub_db_error_text(e)}")
             return None
 
     async def warm_models(self) -> Dict[str, bool]:
@@ -531,7 +532,7 @@ class VoiceSynthesizer(BaseAgent):
                 cache[path] = voice
                 warmed[lang] = True
             except Exception as e:
-                self._log.warning(f"voice warm-up failed for {lang}: {e}")
+                self._log.warning(f"voice warm-up failed for {lang}: {scrub_db_error_text(e)}")
                 warmed[lang] = False
         return warmed
 
@@ -686,7 +687,7 @@ class VoiceSynthesizer(BaseAgent):
                 naturalness_score=0.0,  # not measured; never hardcode
             )
         except Exception as e:
-            self._log.error(f"Piper TTS synthesis failed: {e}")
+            self._log.error(f"Piper TTS synthesis failed: {scrub_db_error_text(e)}")
             return None
     
     def _apply_emotion_modulation(

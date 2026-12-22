@@ -104,6 +104,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.utility")
 
@@ -428,7 +429,7 @@ class UtilityDetector(BaseDetector):
                     evidence={"area_px": area, "texture": texture},
                 ))
         except Exception as e:
-            self._log.error(f"Smoke detection error: {e}")
+            self._log.error(f"Smoke detection error: {scrub_db_error_text(e)}")
         return events
 
     def _confirm_smoke(self, candidates: List[UtilityInfo], now: float) -> List[UtilityInfo]:
@@ -516,7 +517,7 @@ class UtilityDetector(BaseDetector):
                     evidence={"area_px": area, "core_frac": core_frac},
                 ))
         except Exception as e:
-            self._log.error(f"Fire detection error: {e}")
+            self._log.error(f"Fire detection error: {scrub_db_error_text(e)}")
         return events
 
     def _confirm_fire(self, candidates: List[UtilityInfo], now: float) -> List[UtilityInfo]:
@@ -600,7 +601,7 @@ class UtilityDetector(BaseDetector):
                     evidence={"area_px": area},
                 ))
         except Exception as e:
-            self._log.error(f"Explosion detection error: {e}")
+            self._log.error(f"Explosion detection error: {scrub_db_error_text(e)}")
         return events
 
     # ------------------------------------------------------------------
@@ -673,7 +674,7 @@ class UtilityDetector(BaseDetector):
             self._prev_hist = hist
             return event
         except Exception as e:
-            self._log.error(f"Stun detection error: {e}")
+            self._log.error(f"Stun detection error: {scrub_db_error_text(e)}")
             return None
 
     # ------------------------------------------------------------------

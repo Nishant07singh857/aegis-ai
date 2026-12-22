@@ -24,6 +24,7 @@ from collections import deque
 import structlog
 from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventRecord
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.agents.playbook")
 
@@ -479,7 +480,7 @@ class PlaybookManager(BaseAgent):
             # Safe evaluation of condition string
             return eval(condition, {"__builtins__": {}}, context)
         except Exception as e:
-            self._log.error(f"Condition evaluation error: {condition} - {e}")
+            self._log.error(f"Condition evaluation error: {condition} - {scrub_db_error_text(e)}")
             return False
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

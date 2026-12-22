@@ -60,6 +60,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 logger = structlog.get_logger("aegis.replay.renderer")
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".ts", ".m4v"}
@@ -266,7 +268,7 @@ class HighlightRenderer:
                             value.setdefault("moment_id", key)
                             self._records[key] = RenderRecord.from_dict(value)
         except (OSError, ValueError) as exc:
-            logger.warning("render registry unreadable; starting empty", error=str(exc))
+            logger.warning("render registry unreadable; starting empty", error=scrub_db_error_text(exc))
             self._records = {}
 
     def _save(self) -> None:
@@ -447,7 +449,7 @@ class HighlightRenderer:
             for path in outputs.values():
                 path.unlink(missing_ok=True)
             record.status = "failed"
-            record.error = str(exc)[:500]
+            record.error = scrub_db_error_text(exc)[:500]
             logger.warning("highlight render failed", moment_id=moment_id, error=record.error)
             return self._set(record)
 

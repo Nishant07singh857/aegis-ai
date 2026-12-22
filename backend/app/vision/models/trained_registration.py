@@ -153,7 +153,7 @@ class PositionTrackerAdapter:
 
             self._service = ByteTrackService()
         except Exception as exc:  # pragma: no cover - import guard
-            self._service_error = str(exc)
+            self._service_error = scrub_db_error_text(exc)
         return self._service
 
     @property
@@ -168,7 +168,7 @@ class PositionTrackerAdapter:
         try:
             result = service.update(detections, frame_shape=(1920, 1080))
         except Exception as exc:
-            logger.warning("bytetrack_update_failed", error=str(exc)[:200])
+            logger.warning("bytetrack_update_failed", error=scrub_db_error_text(exc)[:200])
             return []
         objects = getattr(result, "tracked_objects", []) or []
         return [o.to_dict() for o in objects if getattr(o, "is_active", True)]

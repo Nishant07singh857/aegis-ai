@@ -37,6 +37,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 from .mixer import default_audio_dir
 
 logger = structlog.get_logger("aegis.audio.commentary_modes")
@@ -241,13 +243,13 @@ class CommentaryModeService:
                 self.updated_by = data.get("updated_by")
                 logger.info("commentary mode state restored", path=str(self._state_file))
         except Exception as exc:
-            logger.warning("commentary mode state unreadable, using defaults", error=str(exc))
+            logger.warning("commentary mode state unreadable, using defaults", error=scrub_db_error_text(exc))
 
     def _save(self) -> None:
         try:
             self._state_file.write_text(json.dumps(self.to_dict(), indent=2))
         except Exception as exc:
-            logger.warning("commentary mode save failed", error=str(exc))
+            logger.warning("commentary mode save failed", error=scrub_db_error_text(exc))
 
     # -------------------------------------------------------------- #
     # API

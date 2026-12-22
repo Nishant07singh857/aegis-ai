@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
 from enum import Enum
 import structlog
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.adb")
 
@@ -269,7 +270,7 @@ class ADBController:
                 timeout=15,
             )
         except (OSError, subprocess.TimeoutExpired) as e:
-            self._log.warning(f"screencap failed for {serial}: {e}")
+            self._log.warning(f"screencap failed for {serial}: {scrub_db_error_text(e)}")
             return None
 
         if proc.returncode != 0 or not proc.stdout:
@@ -472,7 +473,7 @@ class ADBController:
             return stdout.decode()
             
         except Exception as e:
-            self._log.error(f"ADB command failed: {command} - {e}")
+            self._log.error(f"ADB command failed: {command} - {scrub_db_error_text(e)}")
             return ""
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

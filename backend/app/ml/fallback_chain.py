@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ..db.error_scrub import scrub_db_error_text
+
 from .detection_result import DetectionBox, DetectionResult, DetectionStatus
 
 logger = structlog.get_logger("aegis.ml.fallback_chain")
@@ -104,7 +106,7 @@ class ChainedDetector:
                 )
             except Exception as exc:  # never worse than heuristics alone
                 self._log.warning(
-                    "model_failed", error=str(exc), action="falling_back_to_heuristic"
+                    "model_failed", error=scrub_db_error_text(exc), action="falling_back_to_heuristic"
                 )
 
         # 2. Heuristic detector
@@ -118,7 +120,7 @@ class ChainedDetector:
                     return result
                 self._log.warning("heuristic_returned_none")
             except Exception as exc:
-                self._log.error("heuristic_failed", error=str(exc))
+                self._log.error("heuristic_failed", error=scrub_db_error_text(exc))
 
         # 3. Explicit unknown/empty result — never a silent empty.
         self._last_source = "none"
@@ -135,7 +137,7 @@ class ChainedDetector:
                 try:
                     return fn(frame_width, frame_height)
                 except Exception as exc:
-                    self._log.warning("regions_failed", error=str(exc))
+                    self._log.warning("regions_failed", error=scrub_db_error_text(exc))
         return [
             DetectionBox(
                 x=0.0, y=0.0,
@@ -180,7 +182,7 @@ class ChainedDetector:
                 try:
                     stats[label] = fn()
                 except Exception as exc:
-                    stats[label] = {"error": str(exc)}
+                    stats[label] = {"error": scrub_db_error_text(exc)}
             else:
                 stats[label] = None
         return stats

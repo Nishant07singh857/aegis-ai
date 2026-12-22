@@ -14,6 +14,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.pip import PiPStateError, pip_service
 
 from .schemas import PiPState, PiPStateUpdate
@@ -54,5 +55,5 @@ async def set_pip_state(
     except PiPStateError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
+            detail=client_error_detail(exc, fallback="Invalid PiP state."),
         )

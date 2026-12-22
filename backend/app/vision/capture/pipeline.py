@@ -29,6 +29,8 @@ from typing import Any, Dict, List, Optional
 
 import structlog
 
+from ...db.error_scrub import scrub_db_error_text
+
 # NOTE: cv2 at module top on purpose -- OpenCV's import-time initialization
 # happens in the main thread rather than lazily inside worker threads.
 import cv2
@@ -155,11 +157,11 @@ class FramePipeline:
                 self._preprocess, image, self.config
             )
         except Exception as exc:
-            self._log.error("Preprocess failed", error=str(exc))
+            self._log.error("Preprocess failed", error=scrub_db_error_text(exc))
             result.feed_ok = False
             for name in self._detectors:
                 result.outcomes[name] = DetectorOutcome(
-                    detector_name=name, status="failed", error=f"preprocess: {exc}"
+                    detector_name=name, status="failed", error=f"preprocess: {scrub_db_error_text(exc)}"
                 )
             result.total_time_ms = (time.perf_counter() - started) * 1000
             return result
@@ -188,9 +190,9 @@ class FramePipeline:
                 outcome.status = "success"
             except Exception as exc:  # isolate: one bad detector never kills the run
                 outcome.status = "failed"
-                outcome.error = str(exc)[:500]
+                outcome.error = scrub_db_error_text(exc)[:500]
                 self._log.warning(
-                    "Detector failed", detector=name, error=str(exc)[:200]
+                    "Detector failed", detector=name, error=scrub_db_error_text(exc)[:200]
                 )
             outcome.processing_time_ms = (time.perf_counter() - det_started) * 1000
             return outcome

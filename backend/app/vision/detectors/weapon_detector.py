@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.weapon")
 
@@ -215,7 +216,7 @@ class WeaponDetector(BaseDetector):
         except ImportError:
             self._log.warning("PaddleOCR not available")
         except Exception as e:
-            self._log.error(f"Weapon detection error: {e}")
+            self._log.error(f"Weapon detection error: {scrub_db_error_text(e)}")
         
         return info if info.primary_weapon else None
     

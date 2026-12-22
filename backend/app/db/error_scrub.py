@@ -19,13 +19,19 @@ even when today's driver message happens not to contain a secret.
 What is redacted (patterns, not one string-replace):
 
 * a ``*_URL`` assignment (``DATABASE_URL=postgresql://...``) — the whole
-  value, because the URL itself embeds the password;
+  value, because the URL itself embeds the password (and, via
+  :func:`is_credential_key`, a ``*_URL`` dict key's value wholesale);
 * the userinfo of any ``scheme://user:password@host`` URL, including
   URLs quoted inside a longer driver message;
 * ``key=value`` / ``key: value`` credential assignments (``password``,
   ``passwd``, ``pwd``, ``secret``, ``api_key``, ``*_token``,
-  ``client_secret`` and ``<prefix>_password`` / ``<prefix>_secret``
-  spellings), quoted or bare;
+  ``client_secret``, ``secret_key`` / ``private_key`` /
+  ``password_hash`` compounds, ``<prefix>_password`` /
+  ``<prefix>_secret`` spellings and digit-suffixed keys such as
+  ``password2`` / ``api_key2``), quoted or bare — a quoted value is
+  consumed whole, spaces included (Phase 42 tail-leak fix), and so is
+  a container-wrapped value (``password=['alpha beta']``,
+  ``{'password': ('alpha beta',)}``);
 * JWT-shaped tokens, ``Bearer <token>`` values, and known secret-token
   shapes (``sk-…``, ``ghp_…``, ``xoxb-…``, ``AKIA…``);
 * any verbatim *known secret* passed in via ``secrets=`` (callers pass
@@ -64,9 +70,71 @@ _MAX_TEXT_LEN = 100_000
 # driver message) made these patterns quadratic — measured 16k chars
 # = 7.6s, so the 100k input cap still allowed ~5 minutes of CPU in a
 # log path. Real keys/schemes are far shorter than these bounds.
+# A credential VALUE: a quoted string (consumed WHOLE, spaces and all —
+# Phase 42: ``password="alpha beta"`` previously redacted only up to
+# the first space and leaked the ``beta"`` tail; same for single
+# quotes and quoted ``*_URL`` values), or a bare token. Escaped quotes
+# inside the quoted form do not end it. An UNTERMINATED quote consumes
+# to end-of-text: fail closed, because the tail is exactly the part
+# that leaked. The alternatives partition deterministically (no
+# ambiguous backtracking), so scanning stays linear in the value.
+_QUOTED_VALUE = (
+    r"(?:\"(?:\\[\s\S]|[^\"\\])*(?:\"|$)"
+    r"|'(?:\\[\s\S]|[^'\\])*(?:'|$))"
+)
+# Phase 42 re-QA: a container-wrapped value — ``password=['alpha
+# beta']``, ``password=("alpha beta")``, ``password={"alpha beta"}``,
+# ``{'password': ('alpha beta',)}`` — previously matched only the
+# opener as a bare token and leaked the quoted tail whole. The
+# container form consumes from the opener to the first UNQUOTED
+# closer (quoted segments are consumed whole, so a closer inside
+# quotes does not end it), which also covers multi-element and
+# one-level-nested containers (``[('alpha'), ('beta')]``) and dict
+# values. An unterminated container consumes to end-of-text, fail
+# closed like an unterminated quote. The alternatives partition by
+# first character (quote / opener / anything else), so scanning
+# stays linear; the container branch is only reached after a
+# credential key + separator has already matched.
+_CONTAINER_INNER = (
+    r"[\(\[\{](?:" + _QUOTED_VALUE + r"|[^'\"\)\]\}])*[\)\]\}]?"
+)
+_CONTAINER_VALUE = (
+    r"[\(\[\{](?:" + _QUOTED_VALUE + r"|" + _CONTAINER_INNER
+    + r"|[^'\"\(\)\[\]\{\}])*[\)\]\}]?"
+)
+_VALUE = (
+    "(?:" + _CONTAINER_VALUE + "|" + _QUOTED_VALUE
+    + r"|[^\s'\",;)\]]+)"
+)
+
+# The ``*_URL`` key family, shared by the text assignment pattern
+# below and ``is_credential_key`` (structured params) so the two
+# channels can never drift. Phase 42 re-QA: ``is_credential_key``
+# did not know this family at all, so ``{"DATABASE_URL2": value}``
+# (likewise ``DATABASE_URL`` / ``REDIS_URL3``) passed structured
+# scrubbing verbatim while the text form redacted whole — the
+# structured channel was weaker than the text channel for exactly
+# the keys whose values embed passwords.
+# Scope decision: EXACTLY the text pattern's scope, deliberately NOT
+# restricted to credential-bearing service names (DATABASE/REDIS/...).
+# Any key of >=1 prefix char + ``URL`` + optional digit suffix
+# (``[_-]?\d{1,16}``) matches, so ``base_url`` / ``callback_url`` /
+# ``image_url`` (even ``curl``) are credential keys and their
+# structured values redact wholesale, exactly as ``base_url=...``
+# already did in text. That over-redaction is accepted: a ``*_url``
+# value can embed userinfo or a signed query whatever its name, bind
+# params surface only in error diagnostics (losing a URL there costs
+# little), and a service-name allowlist would drift and miss the
+# next ``AMQP_URL`` / ``MONGODB_URL`` / .... Conversely bare
+# ``url`` / ``URL`` / ``url2`` (no prefix char), ``database-url``
+# (hyphen is not in the key charset) and ``DATABASE_URL_PATH`` /
+# ``DATABASE_URL2_count`` (a suffix after URL/its digits) do NOT
+# match, in either channel.
+_URL_KEY = r"[A-Za-z_][A-Za-z0-9_]{0,63}URL(?:[_-]?\d{1,16})?"
+
 _URL_ASSIGNMENT_RE = re.compile(
-    r"(?P<key>[A-Za-z_][A-Za-z0-9_]{0,63}URL)\s*[:=]\s*['\"]?"
-    r"[^\s'\",;)\]]+",
+    r"(?P<key>" + _URL_KEY + r")"
+    r"(?P<kq>['\"])?\s*(?P<sep>[:=])\s*" + _VALUE,
     re.IGNORECASE,
 )
 
@@ -87,33 +155,77 @@ _URL_USERINFO_RE = re.compile(
 # prefix, within the bound of the keyword. Cost stays bounded: every
 # start position scans at most 32 prefix chars before the keyword
 # must match, so the pattern is O(32n), never quadratic.
-_CREDENTIAL_KV_RE = re.compile(
-    r"(?P<key>(?:\b|(?<=[A-Za-z0-9_.\-]))[A-Za-z0-9_.\-]{0,32}?"
-    r"(?:password|passwd|pwd|secret|token"
-    r"|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|bearer))"
-    r"\s*[:=]\s*['\"]?[^\s'\",;)\]]+",
-    re.IGNORECASE,
+# One pattern, two separator shapes: ``key=value`` / ``key: value``
+# (optional closing quote on the key — dict/JSON renderings quote it,
+# ``"password": "alpha beta"``, and previously matched nothing) and
+# the space-separated quoted driver phrasing ``password 'value'``
+# (Phase 42: full credential-key alternation there too, not only
+# password/passwd — ``api_key "alpha beta"`` leaked whole). A single
+# scan, not two: the mid-token start makes each scan O(32n) with a
+# real constant, and two scans of a 50k token broke the Phase 41
+# bounded-cost budget.
+# Credential-key keyword alternation, shared by the KV pattern and
+# is_credential_key so the two can never drift. Phase 42 QA: compound
+# shapes where the keyword is the STEM, not the end of the key —
+# ``secret_key`` / ``private_key`` / ``password_hash`` (and kin:
+# signing/encryption/master/session/auth/access/client/fernet/jwt/ssh
+# ``*_key``, secret/token ``*_hash``) — leaked whole because the
+# separator/word-boundary had to follow the keyword immediately. A
+# password hash is credential material (offline cracking), so it
+# redacts like the password. The stems are an explicit list, NOT a
+# bare ``key``/``hash`` suffix: ``sort_key`` / ``primary_key`` /
+# ``monkey`` and non-credential suffixes (``token_count``,
+# ``password_policy``) stay untouched.
+# Phase 42 re-QA: an optional digit suffix after the keyword —
+# ``password2`` / ``password1`` / ``token2`` / ``api_key2`` /
+# ``passwd2`` / ``secret2`` (also ``password_2``) — leaked whole
+# because the separator/word-boundary had to follow the keyword
+# immediately. The suffix is bounded (1-16 digits) so scanning stays
+# linear, and it must be digits only: ``token_count`` /
+# ``password_policy`` / ``password2_count`` still do not match,
+# because ``_count``/``_policy`` after the keyword (or its digits)
+# is neither a separator nor a word boundary.
+_CREDENTIAL_KEYWORD = (
+    r"(?:(?:password|passwd|pwd|secret|token|bearer"
+    r"|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret"
+    r"|(?:secret|private|access|auth|encryption|signing|master"
+    r"|session|client|fernet|jwt|ssh)[_-]?key"
+    r"|(?:password|passwd|pwd|secret|token)[_-]?hash)"
+    r"(?:[_-]?\d{1,16})?)"
 )
 
-# password 'value' — space-separated quoted form (driver phrasing).
-_CREDENTIAL_QUOTED_RE = re.compile(
+_CREDENTIAL_KV_RE = re.compile(
     r"(?P<key>(?:\b|(?<=[A-Za-z0-9_.\-]))[A-Za-z0-9_.\-]{0,32}?"
-    r"(?:password|passwd))\s+['\"][^'\"]+['\"]",
+    + _CREDENTIAL_KEYWORD + r")"
+    r"(?:(?P<kq>['\"])?\s*(?P<sep>[:=])\s*" + _VALUE
+    + r"|(?P<spaceq>\s+)(?:" + _CONTAINER_VALUE + r"|"
+    + _QUOTED_VALUE + r"))",
     re.IGNORECASE,
 )
 
 # Bare credential key (no ``=value`` attached): ``pwd`` / ``DB_PASSWORD``
-# / ``api_key`` / ... — the SAME alternation as _CREDENTIAL_KV_RE, for
-# structured values (dict keys) where the key alone is the context.
-# The trailing ``\b`` mirrors the KV pattern's separator requirement:
-# ``password_hash`` is NOT a credential key (the KV pattern needs a
-# ``=``/``:`` after the key word, and ``_`` is not one), while
-# ``my_password`` / ``DB_PWD`` / ``client_secret`` are.
-_CREDENTIAL_KEY_RE = re.compile(
-    r"(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?token"
-    r"|auth[_-]?token|client[_-]?secret|bearer)\b",
-    re.IGNORECASE,
-)
+# / ``api_key`` / ``secret_key`` / ``password_hash`` / ``password2`` /
+# ... — the SAME alternation as _CREDENTIAL_KV_RE (digit suffix
+# included), for structured values (dict keys) where the key alone
+# is the context. The trailing ``\b`` mirrors the KV pattern's
+# separator requirement: ``token_count`` / ``password_policy`` /
+# ``password2_count`` are NOT credential keys (``_count``/``_policy``
+# is neither a separator nor a credential suffix), while
+# ``my_password`` / ``DB_PWD`` / ``client_secret`` / ``token2`` are.
+_CREDENTIAL_KEY_RE = re.compile(_CREDENTIAL_KEYWORD + r"\b", re.IGNORECASE)
+
+# Bare ``*_URL`` key (no ``=value`` attached): the SAME family as
+# ``_URL_ASSIGNMENT_RE`` (shared ``_URL_KEY`` fragment above, digit
+# suffix included), for structured values where the key alone is
+# the context. The trailing ``\b`` mirrors the assignment pattern's
+# separator requirement, as with ``_CREDENTIAL_KEY_RE``:
+# ``DATABASE_URL_PATH`` / ``DATABASE_URL2_count`` are NOT credential
+# keys, while ``DATABASE_URL`` / ``DATABASE_URL2`` / ``base_url``
+# are (scope decision documented at ``_URL_KEY``). Deliberately NOT
+# folded into ``_CREDENTIAL_KEYWORD``: that would also widen the
+# text KV pattern (e.g. its space-separated quoted form) beyond
+# the assignment scope the text channel has always had.
+_URL_KEY_RE = re.compile(_URL_KEY + r"\b", re.IGNORECASE)
 
 # JWT: eyJ... . ... . ...
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b")
@@ -140,6 +252,23 @@ def _as_text(value: object) -> str:
         return _FALLBACK
 
 
+def _assignment_repl(match: re.Match) -> str:
+    """Redacted assignment, preserving the rendering's shape.
+
+    A quoted key (dict/JSON rendering, ``'pwd': 'x'``) keeps its
+    ``'pwd': '<redacted>'`` shape — the structured-params scrubber
+    emits exactly that form and it must survive a second pass
+    unchanged (idempotence). The space-separated quoted form keeps
+    ``password '<redacted>'``. Everything else is ``key=<redacted>``.
+    """
+    key = match.group("key")
+    if match.groupdict().get("spaceq"):
+        return f"{key} '{_REDACTED}'"
+    if match.group("kq"):
+        return f"{key}{match.group('kq')}{match.group('sep')} '{_REDACTED}'"
+    return f"{key}={_REDACTED}"
+
+
 def scrub_db_error_text(value: object, *, secrets: Iterable[str] = ()) -> str:
     """Return *value* (an exception or a string) with credentials redacted.
 
@@ -155,20 +284,13 @@ def scrub_db_error_text(value: object, *, secrets: Iterable[str] = ()) -> str:
             text = text[:_MAX_TEXT_LEN] + "…[truncated]"
         # 1. Whole-URL assignments first: a DATABASE_URL value must go
         #    entirely, not just its userinfo.
-        text = _URL_ASSIGNMENT_RE.sub(
-            lambda m: f"{m.group('key')}={_REDACTED}", text
-        )
+        text = _URL_ASSIGNMENT_RE.sub(_assignment_repl, text)
         # 2. Any remaining URL with embedded credentials: redact userinfo.
         text = _URL_USERINFO_RE.sub(
             lambda m: f"{m.group('scheme')}://{_REDACTED}@", text
         )
-        # 3. Credential key/value assignments, then quoted forms.
-        text = _CREDENTIAL_KV_RE.sub(
-            lambda m: f"{m.group('key')}={_REDACTED}", text
-        )
-        text = _CREDENTIAL_QUOTED_RE.sub(
-            lambda m: f"{m.group('key')} '{_REDACTED}'", text
-        )
+        # 3. Credential key/value assignments (incl. quoted forms).
+        text = _CREDENTIAL_KV_RE.sub(_assignment_repl, text)
         # 4. Token shapes.
         text = _JWT_RE.sub(_REDACTED_TOKEN, text)
         text = _BEARER_RE.sub(f"Bearer {_REDACTED_TOKEN}", text)
@@ -203,12 +325,17 @@ def is_credential_key(key: object) -> bool:
     Used for structured values (DBAPI bind params) where the key
     alone is the context a bare value cannot carry: ``{"pwd":
     "<password>"}`` must be redacted wholesale, because no string
-    pattern can recognise the bare password itself. Non-str keys
-    never match.
+    pattern can recognise the bare password itself. The ``*_URL``
+    family counts too (``{"DATABASE_URL2": "postgresql://..."}``),
+    with exactly the text assignment pattern's scope — see the
+    scope decision at ``_URL_KEY``. Non-str keys never match.
     """
     if not isinstance(key, str):
         return False
-    return _CREDENTIAL_KEY_RE.search(key) is not None
+    return (
+        _CREDENTIAL_KEY_RE.search(key) is not None
+        or _URL_KEY_RE.search(key) is not None
+    )
 
 
 def scrubbed_exception(

@@ -28,6 +28,7 @@ from app.api.deps import (
     authenticate_websocket,
     is_operator_identity,
     is_operator_principal,
+    is_seeded_operator_row,
     operator_lockout_remaining,
     operator_login_disabled,
     principal_role,
@@ -36,6 +37,7 @@ from app.api.deps import (
     revoke_api_key_persistent,
     seed_revoked_api_key_cache,
     seeded_admin_username,
+    validate_seeded_admin_email,
     verify_admin_login,
 )
 from app.api.v1.teams.demo_data import DEMO_TEAMS
@@ -118,13 +120,16 @@ from app.db.base import get_db_context, _scrubbed_traceback
 # (_init_database_or_fail_fast), first-admin seeding, the two login
 # helpers (_authenticate_db_user, _is_deactivated_db_user), the WS
 # action-error choke point, and the live-match read. That is the exact
-# scrubbed scope: the other ``except`` blocks in this module log
-# service-construction/subscriber failures, not DB driver errors, and
-# are NOT scrubbed. If a new DB-backed boundary is added here, scrub
-# its exception too — and only then extend this comment. Phase 38
-# (C-1) adds one non-DB exception to the scrubbed set: the event-bus
-# start failure below (exception of unknown provenance — scrubbed the
-# same way, because a wrapped DB error must never be the leak).
+# scrubbed scope. Phase 38 (C-1) added one non-DB exception to the
+# scrubbed set: the event-bus start failure below (exception of
+# unknown provenance — scrubbed the same way, because a wrapped DB
+# error must never be the leak). Phase 42 closed the rest: EVERY
+# ``except`` block in this module now scrubs its exception before it
+# reaches a log line or an HTTP/WS payload — the service-construction/
+# subscriber failures, the highlight/replay handlers, and the
+# tournament/clip action errors included. A new ``except`` block here
+# must scrub too; the Phase 41 3F grep guard (extended in Phase 42)
+# pins this module free of bare-exception log sites.
 from app.db.error_scrub import scrub_db_error_text, scrubbed_exception
 from app.db.models.enums import UserRole
 from app.db.models.user import User
@@ -973,12 +978,12 @@ async def handle_action(data: dict, user: Optional[TokenPayload] = None):
         except HTTPException as e:
             return await _action_error(
                 "create_tournament",
-                f"Tournament was not created: {e.detail}",
+                f"Tournament was not created: {scrub_db_error_text(e.detail)}",
             )
         except Exception as e:
             return await _action_error(
                 "create_tournament",
-                f"Tournament was not created: {e}",
+                f"Tournament was not created: {scrub_db_error_text(e)}",
             )
         return await _action_ack(
             "create_tournament", "success",
@@ -1008,7 +1013,7 @@ async def handle_action(data: dict, user: Optional[TokenPayload] = None):
             )
         except Exception as e:
             return await _action_error(
-                "clip_highlight", f"Highlight clip failed: {e}"
+                "clip_highlight", f"Highlight clip failed: {scrub_db_error_text(e)}"
             )
         if getattr(record, "status", None) in ("no_source", "failed", "error"):
             return await _action_error(
@@ -1030,7 +1035,7 @@ async def handle_action(data: dict, user: Optional[TokenPayload] = None):
             highlights = replay_service.get_highlights(limit=50)
         except Exception as e:
             return await _action_error(
-                "generate_all_highlights", f"Highlight generation failed: {e}"
+                "generate_all_highlights", f"Highlight generation failed: {scrub_db_error_text(e)}"
             )
         if not highlights:
             return await _action_error(
@@ -1592,7 +1597,8 @@ async def lifespan(app: FastAPI):
     # Phase 17 (W4): fan video.feeds / video.on_air over /ws/live.
     multi_device_manager.add_listener(manager.broadcast)
     await _seed_first_admin()
-        
+    await validate_seeded_admin_email()
+
     # Phase 38 (C-1): connect() falls back to REAL in-memory mode when
     # Redis is down (the live spine keeps working in-process; the bus
     # logs the degradation itself) — so the old "continuing with
@@ -1638,7 +1644,7 @@ async def lifespan(app: FastAPI):
             logger.info("Vision intelligence subscriber started (Phase 22)")
         except Exception as e:
             app.state.vision_intelligence = None
-            logger.warning(f"Vision intelligence subscriber unavailable: {e}")
+            logger.warning(f"Vision intelligence subscriber unavailable: {scrub_db_error_text(e)}")
     else:
         app.state.vision_intelligence = None
 
@@ -1662,7 +1668,7 @@ async def lifespan(app: FastAPI):
             logger.info("Live director started (Phase 25, P0-0)")
         except Exception as e:
             app.state.live_director = None
-            logger.warning(f"Live director unavailable: {e}")
+            logger.warning(f"Live director unavailable: {scrub_db_error_text(e)}")
     else:
         app.state.live_director = None
 
@@ -1695,7 +1701,7 @@ async def lifespan(app: FastAPI):
             app.state.rotation_intake_bridge = _rotation_bridge
             logger.info("Rotation intake bridge started (Phase 31)")
         except Exception as e:
-            logger.warning(f"Rotation intake bridge unavailable: {e}")
+            logger.warning(f"Rotation intake bridge unavailable: {scrub_db_error_text(e)}")
 
     # Phase 27 (W1): director learning loop foundation — decision
     # journal + suggestion-fate capture + manual-mode shadow
@@ -1714,7 +1720,7 @@ async def lifespan(app: FastAPI):
         app.state.director_learning = build_director_learning(director_service)
         logger.info("Director learning journal started (Phase 27, W1)")
     except Exception as e:
-        logger.warning(f"Director learning unavailable: {e}")
+        logger.warning(f"Director learning unavailable: {scrub_db_error_text(e)}")
 
     # Phase 27 (W2 + W3 integration): outcome labeler + periodic
     # learning analysis. The labeler subscribes to the SAME bus topics
@@ -1734,7 +1740,7 @@ async def lifespan(app: FastAPI):
             app.state.outcome_labeler = build_outcome_labeler(event_bus)
             logger.info("Outcome labeler started (Phase 27, W2)")
         except Exception as e:
-            logger.warning(f"Outcome labeler unavailable: {e}")
+            logger.warning(f"Outcome labeler unavailable: {scrub_db_error_text(e)}")
 
     async def _phase27_analysis_loop() -> None:
         while True:
@@ -1780,7 +1786,7 @@ async def lifespan(app: FastAPI):
         app.state.replay_queue = _queue
         logger.info("Replay stack started (Phase 25: ISO recorder + queue)")
     except Exception as e:
-        logger.warning(f"Replay stack unavailable: {e}")
+        logger.warning(f"Replay stack unavailable: {scrub_db_error_text(e)}")
 
     async def _phase25_ticker() -> None:
         while True:
@@ -1827,7 +1833,7 @@ async def lifespan(app: FastAPI):
             logger.info("Grenade trajectory subscriber started (Phase 23)")
         except Exception as e:
             app.state.grenade_trajectory = None
-            logger.warning(f"Grenade trajectory subscriber unavailable: {e}")
+            logger.warning(f"Grenade trajectory subscriber unavailable: {scrub_db_error_text(e)}")
     else:
         app.state.grenade_trajectory = None
 
@@ -1848,7 +1854,7 @@ async def lifespan(app: FastAPI):
             logger.info("Live stats writer started (Phase 24)")
         except Exception as e:
             app.state.live_stats = None
-            logger.warning(f"Live stats writer unavailable: {e}")
+            logger.warning(f"Live stats writer unavailable: {scrub_db_error_text(e)}")
     else:
         app.state.live_stats = None
 
@@ -1876,7 +1882,7 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             app.state.match_clock = None
             app.state.phase_tracker = None
-            logger.warning(f"Match clock / phase tracker unavailable: {e}")
+            logger.warning(f"Match clock / phase tracker unavailable: {scrub_db_error_text(e)}")
     else:
         app.state.match_clock = None
         app.state.phase_tracker = None
@@ -1895,7 +1901,7 @@ async def lifespan(app: FastAPI):
         feed_service.register(vision_adapter)
         logger.info("Vision feed adapter registered (idle until operator starts it)")
     except ImportError as e:
-        logger.warning(f"Vision feed adapter unavailable, skipping: {e}")
+        logger.warning(f"Vision feed adapter unavailable, skipping: {scrub_db_error_text(e)}")
 
     # Phase 26: THE multi-feed monitor as a lifespan-owned service —
     # "har feed ~2 sec, isko live karo". Phase 25 built the monitor but
@@ -1928,7 +1934,7 @@ async def lifespan(app: FastAPI):
         await _pov_roster_provider.refresh()
     except Exception as e:
         _pov_roster_provider = None
-        logger.warning(f"POV roster provider unavailable: {e}")
+        logger.warning(f"POV roster provider unavailable: {scrub_db_error_text(e)}")
     if vision_adapter is not None and event_bus._running:
         try:
             from app.vision.multi_feed_monitor import build_multi_feed_monitor
@@ -1953,7 +1959,7 @@ async def lifespan(app: FastAPI):
             )
         except Exception as e:
             app.state.multi_feed_monitor = None
-            logger.warning(f"Multi-feed monitor unavailable: {e}")
+            logger.warning(f"Multi-feed monitor unavailable: {scrub_db_error_text(e)}")
 
     # Phase 29 (W4): the observer auto-pilot service — per-feed POV
     # decisions through the mode policy (docs/OBSERVER_AUTO_PILOT.md
@@ -1986,7 +1992,7 @@ async def lifespan(app: FastAPI):
             logger.info("Observer auto-pilot started (Phase 29, W4)")
         except Exception as e:
             app.state.observer_pilot = None
-            logger.warning(f"Observer auto-pilot unavailable: {e}")
+            logger.warning(f"Observer auto-pilot unavailable: {scrub_db_error_text(e)}")
 
     # Phase 7 / W3: register this process in the distributed cluster registry
     # (Redis-backed, standalone fallback when Redis is unreachable).
@@ -2003,7 +2009,7 @@ async def lifespan(app: FastAPI):
             warmed = await get_commentary_feed()._get_synth().warm_models()
             logger.info("Commentary voice warm-up finished", warmed=warmed)
         except Exception as e:
-            logger.warning(f"Commentary voice warm-up skipped: {e}")
+            logger.warning(f"Commentary voice warm-up skipped: {scrub_db_error_text(e)}")
 
     asyncio.create_task(_warm_commentary_voices())
         
@@ -2058,7 +2064,7 @@ async def lifespan(app: FastAPI):
                 current, history_rows=history
             )
         except Exception as e:
-            logger.warning(f"Phase 31 drop-clash check failed: {e}")
+            logger.warning(f"Phase 31 drop-clash check failed: {scrub_db_error_text(e)}")
 
     async def _phase31_wiring_ticker() -> None:
         try:
@@ -2332,13 +2338,16 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
         return JSONResponse({"error": "account deactivated."}, status_code=401)
     db_user = await _authenticate_db_user(form_data.username, form_data.password)
     if db_user is not None:
-        if _is_operator_identity or is_operator_identity(
-            getattr(db_user, "username", None)
-        ) or is_operator_identity(getattr(db_user, "email", None)):
-            # Seeded-admin alias login succeeded: clear failures banked
-            # against the operator counter by alias attempts (including
-            # this attempt's verify_admin_login miss), mirroring the
-            # settings-credential success reset.
+        if is_seeded_operator_row(db_user):
+            # Actual seeded-admin row login succeeded: clear failures
+            # banked against the operator counter by alias attempts
+            # (including this attempt's verify_admin_login miss),
+            # mirroring the settings-credential success reset.
+            # Phase 42 QA (F1): identity SHAPE alone must not reset —
+            # a legit distinct account in the reserved <derived>-N
+            # namespace (or an orphaned superuser row) logging in
+            # successfully still returns 200 below, but must not clear
+            # the operator's banked failures / reopen the guess budget.
             reset_operator_lockout()
         role = (db_user.role or "viewer").strip().lower()
         if role not in VALID_ROLES:
@@ -2370,6 +2379,19 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
 # ==========================================
 # WEBSOCKET ENDPOINTS
 # ==========================================
+def _ws_revoked(principal_id, operator_identity: bool = False) -> bool:
+    """True when this socket's principal must be cut now: deactivated
+    (ws_sessions revocation registry) or an operator identity while
+    the operator kill-switch is on. Anonymous sockets (principal_id
+    None) are never revoked here — public read-only surface."""
+    if not principal_id:
+        return False
+    return ws_sessions.is_revoked(principal_id) or (
+        (operator_identity or principal_id == OPERATOR_USER_ID)
+        and operator_login_disabled()
+    )
+
+
 async def _receive_text_or_revoked(
     websocket: WebSocket, principal_id, operator_identity: bool = False
 ) -> Optional[str]:
@@ -2386,10 +2408,7 @@ async def _receive_text_or_revoked(
     if not principal_id:
         return await websocket.receive_text()
     while True:
-        if ws_sessions.is_revoked(principal_id) or (
-            (operator_identity or principal_id == OPERATOR_USER_ID)
-            and operator_login_disabled()
-        ):
+        if _ws_revoked(principal_id, operator_identity):
             return None
         try:
             return await asyncio.wait_for(websocket.receive_text(), timeout=0.5)
@@ -2460,6 +2479,17 @@ async def websocket_live(websocket: WebSocket):
             )
             if data is None:
                 break  # deactivated / kill-switch: socket closed
+            # Phase 43 (Batch C): re-check revocation AFTER receive,
+            # before any processing. A frame that arrives inside the
+            # 0.5s poll window after deactivation must not start
+            # authenticate_websocket's DB lookup for a revoked
+            # principal — fail closed immediately instead. (That
+            # post-revocation DB work, cancelled mid-connect by a
+            # disconnecting client, is what orphaned a shielded
+            # aiosqlite close task and wedged TestClient's portal
+            # join in the Phase 42 suite freeze.)
+            if _ws_revoked(_principal_id, _operator_identity):
+                break
             if data == "ping":
                 await websocket.send_text("pong")
                 continue
@@ -2793,7 +2823,7 @@ async def trigger_replay(request: Request, _user: TokenPayload = Depends(require
         )
     except (TypeError, ValueError) as e:
         return JSONResponse(
-            {"status": "error", "message": f"Invalid replay window: {e}"},
+            {"status": "error", "message": f"Invalid replay window: {scrub_db_error_text(e)}"},
             status_code=400,
         )
     return JSONResponse(
@@ -2836,12 +2866,12 @@ async def get_highlights():
     try:
         highlights = replay_service.get_highlights(limit=50)
     except Exception as e:
-        logger.warning("highlights unavailable", error=str(e))
+        logger.warning("highlights unavailable", error=scrub_db_error_text(e))
         return JSONResponse(
             {
                 "data": [],
                 "source": "replay_buffer",
-                "detail": f"Highlights unavailable: {e}",
+                "detail": f"Highlights unavailable: {scrub_db_error_text(e)}",
             },
             status_code=503,
         )

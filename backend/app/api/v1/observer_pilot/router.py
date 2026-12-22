@@ -27,6 +27,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.api.deps import TokenPayload, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.observer_pilot.pov_journal import get_pov_journal
 from app.services.observer_pilot.service import get_pilot_service
 
@@ -132,7 +133,7 @@ async def approve_suggestion(
         )
     except KeyError as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            status_code=status.HTTP_404_NOT_FOUND, detail=client_error_detail(exc, fallback="Pilot suggestion not found.")
         )
     if result.get("status") == "blocked_kill_switch":
         raise _kill_switch_conflict("suggestion approval")
@@ -156,7 +157,7 @@ async def reject_suggestion(
         )
     except KeyError as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+            status_code=status.HTTP_404_NOT_FOUND, detail=client_error_detail(exc, fallback="Pilot suggestion not found.")
         )
 
 

@@ -73,7 +73,7 @@ class VideoUtils:
                 return False
                 
         except Exception as e:
-            logger.error(f"Video clip failed: {e}")
+            logger.error(f"Video clip failed: {scrub_db_error_text(e)}")
             return False
     
     @staticmethod
@@ -114,7 +114,7 @@ class VideoUtils:
             return frame_paths
             
         except Exception as e:
-            logger.error(f"Frame extraction failed: {e}")
+            logger.error(f"Frame extraction failed: {scrub_db_error_text(e)}")
             return []
     
     @staticmethod
@@ -156,7 +156,7 @@ class VideoUtils:
             return True
             
         except Exception as e:
-            logger.error(f"Timelapse creation failed: {e}")
+            logger.error(f"Timelapse creation failed: {scrub_db_error_text(e)}")
             return False
     
     @staticmethod
@@ -191,7 +191,7 @@ class VideoUtils:
             return result.returncode == 0
             
         except Exception as e:
-            logger.error(f"Video merge failed: {e}")
+            logger.error(f"Video merge failed: {scrub_db_error_text(e)}")
             return False
     
     @staticmethod
@@ -216,7 +216,7 @@ class VideoUtils:
             return info
             
         except Exception as e:
-            logger.error(f"Failed to get video info: {e}")
+            logger.error(f"Failed to get video info: {scrub_db_error_text(e)}")
             return None
     
     @staticmethod

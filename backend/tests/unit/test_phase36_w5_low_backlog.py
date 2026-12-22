@@ -572,7 +572,7 @@ class TestL10DocsReissue:
         )
         assert f"{docs_count} top-level tracked" in inventory
         # Headline LOC / endpoints / tests (Phase 40 QA D-4;
-        # constants re-measured Phase 41 Batch H, 2026-12-19). Any
+        # constants re-measured Phase 43 freeze, 2026-12-22). Any
         # backend/app edit, new route, or new test function breaks
         # these pins until PROJECT_INVENTORY.md and the constants
         # here are updated in the same commit — that is the point.
@@ -589,8 +589,8 @@ class TestL10DocsReissue:
         # `git archive HEAD`: HEAD-based counting passes pre-commit
         # and breaks when the commit lands (the Phase 37 trap).
         loc = sum(p.read_bytes().count(b"\n") for p in tracked_py)
-        assert loc == 130974
-        assert "130,974" in inventory
+        assert loc == 131687
+        assert "131,687" in inventory
         # Endpoints — AST count, not grep: grep also matches the
         # `@app.get("/items")` example inside the get_db() docstring
         # in backend/app/db/base.py, a false positive. Caveat: a
@@ -626,7 +626,7 @@ class TestL10DocsReissue:
         # to reality; a true check belongs in a CI/collect step.
         # Remeasure with, from backend/: pytest --collect-only -q
         # -o addopts='' --ignore=tests/unit/test_dossier_pdf.py
-        assert "2871 collected" in inventory
+        assert "3205 collected" in inventory
         # Feed event types.
         assert len(FeedEventType) == 17
         assert "| Feed event types (NormalizedEvent) | 17 |" in inventory

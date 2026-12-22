@@ -16,6 +16,7 @@ from passlib.context import CryptContext
 from cryptography.fernet import Fernet
 
 from ..config import settings, Environment
+from ..db.error_scrub import scrub_db_error_text
 from ..db.models.enums import UserRole
 import structlog
 
@@ -210,7 +211,12 @@ class SecurityManager:
             logger.warning("Token expired")
             return None
         except jwt.InvalidTokenError as e:
-            logger.warning(f"Invalid token: {e}")
+            # Phase 42: scrubbed-text pattern (Phase 41) — a token
+            # error message must never carry credential-shaped text
+            # (or the presented token itself) into the log.
+            logger.warning(
+                f"Invalid token: {scrub_db_error_text(e, secrets=[token or ''])}"
+            )
             return None
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

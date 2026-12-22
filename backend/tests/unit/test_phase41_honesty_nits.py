@@ -1,10 +1,12 @@
 # backend/tests/unit/test_phase41_honesty_nits.py
 """Phase 41 honesty nits (docs/header wording guards).
 
-- docs/VISION_MODEL.md must not claim onnxruntime comes from the
-  backend `ml` extra: it is named in the extra but never declared as
-  a dependency (absent from poetry.lock); the Dockerfiles install a
-  pinned wheel and bare metal installs it directly. OpenCV is a core
+- docs/VISION_MODEL.md must state the Phase-42 packaging truth:
+  onnxruntime==1.20.1 is declared as an optional dependency in the
+  backend `ml` extra and present in poetry.lock, while the
+  Dockerfiles still install the single pinned wheel because the
+  images are built without extras. It must not revive the pre-Phase-42
+  "named in the extra but not declared" wording. OpenCV is a core
   dependency, not an extra.
 - app/broadcast/replay_controller.py header must not carry the old
   aspirational capability claims (multi-angle selection, slow-motion
@@ -23,11 +25,13 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.mark.unit
 class TestVisionModelDocWording:
-    def test_onnxruntime_not_claimed_from_ml_extra(self):
+    def test_onnxruntime_declared_and_locked_wording(self):
         text = (REPO_ROOT / "docs" / "VISION_MODEL.md").read_text()
         assert "both in\nthe backend `ml` extra" not in text
         assert "pip install '.[ml]'" not in text
-        assert "never declared as a dependency" in text
+        assert "never declared as a dependency" not in text
+        assert "onnxruntime==1.20.1" in text
+        assert "poetry.lock" in text
         assert "core backend dependency" in text
 
 

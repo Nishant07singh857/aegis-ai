@@ -32,6 +32,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import TokenPayload, require_role
+from app.api.http_errors import client_error_detail
 from app.services.director_learning import queries
 from app.services.director_learning.engine import LearningEngine, get_engine
 from app.services.director_learning.journal import get_journal
@@ -90,13 +91,13 @@ def _session_factory():
 
 def _not_found(exc: KeyError) -> HTTPException:
     return HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        status_code=status.HTTP_404_NOT_FOUND, detail=client_error_detail(exc, fallback="Not found.")
     )
 
 
 def _conflict(exc: ValueError) -> HTTPException:
     return HTTPException(
-        status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        status_code=status.HTTP_409_CONFLICT, detail=client_error_detail(exc, fallback="Conflict.")
     )
 
 
@@ -284,7 +285,7 @@ async def set_mode(
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
+            detail=client_error_detail(exc, fallback="Invalid learning mode."),
         )
     return {"mode": mode}
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
+from app.api.http_errors import client_error_detail
 from app.services.preshow import (
     InvalidPreshowStepError,
     preshow_service,
@@ -41,7 +42,7 @@ async def set_step(
         )
     except InvalidPreshowStepError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid pre-show step.")
         ) from exc
 
 
@@ -55,7 +56,7 @@ async def set_countdown(
         )
     except InvalidPreshowStepError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid pre-show countdown.")
         ) from exc
 
 

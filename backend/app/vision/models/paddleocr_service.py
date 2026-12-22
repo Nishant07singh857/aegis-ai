@@ -11,6 +11,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, field
 import structlog
 import numpy as np
+from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.ocr")
 
@@ -190,7 +191,7 @@ class PaddleOCRService:
             self._log.error("PaddleOCR not installed")
             return False
         except Exception as e:
-            self._log.error(f"Failed to load PaddleOCR: {e}")
+            self._log.error(f"Failed to load PaddleOCR: {scrub_db_error_text(e)}")
             self._errors += 1
             return False
     
@@ -205,7 +206,7 @@ class PaddleOCRService:
             self.ocr.ocr(dummy, cls=False)
             self._log.debug("OCR model warmed up")
         except Exception as e:
-            self._log.warning(f"OCR warmup failed: {e}")
+            self._log.warning(f"OCR warmup failed: {scrub_db_error_text(e)}")
     
     def unload_model(self) -> None:
         """Unload OCR model"""
@@ -301,7 +302,7 @@ class PaddleOCRService:
             return result
             
         except Exception as e:
-            self._log.error(f"OCR error: {e}")
+            self._log.error(f"OCR error: {scrub_db_error_text(e)}")
             self._errors += 1
             return OCRResult(
                 processing_time_ms=(time.time() - start_time) * 1000,
