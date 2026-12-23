@@ -161,7 +161,12 @@ def _match_rule(method: str, path: str) -> Optional[Tuple[int, str]]:
             # no trailing slash; /api/v1/users/42 must match too).
             if path == matcher[:-1] or path.startswith(matcher):
                 return max_requests, rule_name
-        elif path == matcher:
+        elif path == matcher or path == matcher + "/":
+            # Phase 44: exact rules must also catch the trailing-slash
+            # spelling — FastAPI redirect_slashes would otherwise let
+            # POST /auth/token/ reach the handler after a 307 having
+            # consumed NO auth-token budget (and feed-token/ fell into
+            # the looser 60/min video rule instead of 30/min).
             return max_requests, rule_name
     return None
 

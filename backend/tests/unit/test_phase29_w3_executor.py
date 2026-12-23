@@ -29,7 +29,6 @@ from types import SimpleNamespace
 from typing import List, Optional
 
 import numpy as np
-import pytest
 
 from app.services.observer_pilot.config import (
     DEFAULT_TAP_POINTS,

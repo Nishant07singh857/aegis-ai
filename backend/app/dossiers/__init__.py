@@ -11,3 +11,10 @@ evidence, and thin data is reported honestly as "insufficient data".
 
 from .router import router  # noqa: F401
 from .service import DossierService, FightService, ReportService  # noqa: F401
+
+__all__ = [
+    "router",
+    "DossierService",
+    "FightService",
+    "ReportService",
+]

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, Mock
 
-import pytest
 
 from app.agents.team_agents.utility_tracker import PlayerUtilityStats
 from app.services.match_service import (

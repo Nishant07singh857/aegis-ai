@@ -186,7 +186,6 @@ import asyncio
 import hashlib
 import os
 import re
-import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -198,48 +197,12 @@ import structlog
 from .capture.config import CaptureConfig, load_capture_config
 from .capture.feed_health_monitor import MultiFeedHealthTracker
 from ..db.error_scrub import scrub_db_error_text
+from .feed_schemas import feed_schemas as _feed_schemas
 
 if TYPE_CHECKING:  # pragma: no cover - typing only (avoids the cv2 import)
     from .capture.frame_grabber import CapturedFrame
 
 log = structlog.get_logger("aegis.vision.multi_feed_monitor")
-
-# NormalizedEvent schemas, loaded lazily exactly as runtime.py does, so
-# importing this module never drags app.services (SQLAlchemy) behind it.
-_schemas = None
-_schemas_lock = threading.Lock()
-
-
-def _feed_schemas():
-    global _schemas
-    if _schemas is not None:
-        return _schemas
-    with _schemas_lock:
-        if _schemas is not None:
-            return _schemas
-        try:
-            from app.services.feed_adapter import schemas as mod
-        except ImportError:  # pragma: no cover - repo-layout guard
-            import importlib.util
-            import pathlib
-            import sys
-
-            path = (
-                pathlib.Path(__file__).resolve().parent.parent
-                / "services"
-                / "feed_adapter"
-                / "schemas.py"
-            )
-            name = "aegis_feed_adapter_schemas_mfm"
-            spec = importlib.util.spec_from_file_location(name, str(path))
-            if spec is None or spec.loader is None:  # pragma: no cover
-                raise
-            mod = importlib.util.module_from_spec(spec)
-            sys.modules[name] = mod
-            spec.loader.exec_module(mod)
-        _schemas = mod
-    return _schemas
-
 
 # ---------------------------------------------------------------------------
 # Phase 28 (W3): sampler + pre-filter configuration resolution.
@@ -368,7 +331,7 @@ IngestFn = Callable[[Any], Any]
 #: None when the feed has no frame. May raise — the monitor isolates it.
 FrameProvider = Callable[[], Optional["CapturedFrame"]]
 
-_SLOT_SOURCE_RE = re.compile(r"aegis-observer-slot-(\d{1,2})")
+_SLOT_SOURCE_RE = re.compile(r"^aegis-observer-slot-(\d{1,2})$")
 
 
 def slot_from_source_id(source_id: str) -> Optional[int]:
@@ -1649,11 +1612,17 @@ class MultiFeedMonitorService:
             if slot is None or self._slot_is_excluded(slot):
                 continue
             grabber = self._grabber
-            spec = FeedSourceSpec(
-                slot_number=slot,
-                source_id=source_id,
-                frame_provider=lambda sid=source_id, g=grabber: g.get_latest_frame(sid),
-            )
+            try:
+                spec = FeedSourceSpec(
+                    slot_number=slot,
+                    source_id=source_id,
+                    frame_provider=lambda sid=source_id, g=grabber: g.get_latest_frame(sid),
+                )
+            except (ValueError, TypeError):
+                # Phase 44: an invalid slot mapping (e.g. 99) raised
+                # out of sync_from_grabber every tick, starving the
+                # whole fleet; skip that source instead.
+                continue
             try:
                 self.add_feed(spec)
             except ValueError:
@@ -1807,12 +1776,17 @@ class MultiFeedMonitorService:
         ONLY on the event loop, so gate state needs no locks."""
         emitted: List[Any] = []
         for event in raw_events:
-            if not self._cross_feed_gate(event, now):
+            # Phase 44: peek first, commit ONLY after ingest succeeds.
+            # Committing in the gate meant an ingest failure (bus
+            # down) permanently suppressed that kill/alive/zone fact
+            # as a "duplicate" on every later feed/retry.
+            if not self._cross_feed_gate(event, now, commit=False):
                 self._duplicates_suppressed += 1
                 self.health.record_events(source_id, 0, suppressed=1)
                 continue
             try:
                 await self._ingest(event)
+                self._cross_feed_gate(event, now, commit=True)
                 self._events_emitted += 1
                 self.health.record_events(source_id, 1)
                 emitted.append(event)
@@ -1967,7 +1941,7 @@ class MultiFeedMonitorService:
 
     # -- cross-feed gate ------------------------------------------------------
 
-    def _cross_feed_gate(self, event: Any, now: float) -> bool:
+    def _cross_feed_gate(self, event: Any, now: float, commit: bool = True) -> bool:
         """True when this event is the first copy of its fact.
 
         Kill/knock: shared dedup key + TTL (first confirming feed
@@ -1989,7 +1963,8 @@ class MultiFeedMonitorService:
             }
             if key in self._kill_emitted:
                 return False
-            self._kill_emitted[key] = now
+            if commit:
+                self._kill_emitted[key] = now
             return True
         if etype == "alive_count":
             value = payload.get("players_alive")
@@ -2001,7 +1976,8 @@ class MultiFeedMonitorService:
                 return True
             if value == self._alive_last:
                 return False
-            self._alive_last = value
+            if commit:
+                self._alive_last = value
             return True
         if etype == "zone_update":
             phase = payload.get("zone_phase")
@@ -2013,7 +1989,8 @@ class MultiFeedMonitorService:
                 return True
             if phase <= self._zone_last_phase:
                 return False
-            self._zone_last_phase = phase
+            if commit:
+                self._zone_last_phase = phase
             return True
         return True
 

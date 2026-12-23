@@ -23,8 +23,8 @@ Deterministic when ``seed`` is given (uses random.Random(seed)).
 
 import math
 import random
-from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from dataclasses import dataclass
+from typing import List, Optional
 
 import structlog
 

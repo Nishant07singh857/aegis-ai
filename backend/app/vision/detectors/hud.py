@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -58,6 +57,7 @@ from typing import Any, Dict, List, Optional, Protocol, Tuple
 import numpy as np
 import structlog
 
+from ..feed_schemas import feed_schemas as _feed_schemas
 from .base_detector import (
     BaseDetector,
     DetectionBox,
@@ -66,53 +66,6 @@ from .base_detector import (
 )
 
 logger = structlog.get_logger("aegis.vision.hud")
-
-
-# ---------------------------------------------------------------------------
-# NormalizedEvent loading (decoupled from heavy app.services __init__)
-# ---------------------------------------------------------------------------
-
-_schemas_module = None
-_schemas_lock = threading.Lock()
-
-
-def _feed_schemas():
-    """Return the feed_adapter.schemas module without importing the heavy
-    ``app.services`` package ``__init__`` (which pulls SQLAlchemy via
-    match_service). Canonical package import first; file-path fallback for
-    minimal environments. schemas.py itself only needs pydantic.
-
-    Thread-safe: the first import is serialized so two detector worker
-    threads cannot deadlock on the module import lock.
-    """
-    global _schemas_module
-    if _schemas_module is not None:
-        return _schemas_module
-    with _schemas_lock:
-        if _schemas_module is not None:
-            return _schemas_module
-        _schemas_module = _load_schemas()
-        return _schemas_module
-
-
-def _load_schemas():
-    """Actually import the schemas module (called once, under _schemas_lock)."""
-    try:
-        from app.services.feed_adapter import schemas as mod
-    except ImportError:
-        import importlib.util
-        import pathlib
-        import sys
-        path = (pathlib.Path(__file__).resolve().parent.parent.parent
-                / "services" / "feed_adapter" / "schemas.py")
-        name = "aegis_feed_adapter_schemas"
-        spec = importlib.util.spec_from_file_location(name, str(path))
-        if spec is None or spec.loader is None:
-            raise
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[name] = mod  # required: pydantic resolves annotations via sys.modules
-        spec.loader.exec_module(mod)
-    return mod
 
 
 # ---------------------------------------------------------------------------

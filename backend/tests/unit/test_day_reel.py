@@ -16,7 +16,6 @@ No network, no Redis, no DB, no event bus — compile_day_reel is pure.
 
 from __future__ import annotations
 
-import pytest
 
 from app.agents.highlight.day_reel import (
     DEFAULT_MAX_DURATION_MS,

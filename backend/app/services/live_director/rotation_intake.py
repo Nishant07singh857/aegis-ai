@@ -70,7 +70,7 @@ claim actually was.
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
 
 import structlog
 from ...db.error_scrub import scrub_db_error_text

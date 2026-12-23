@@ -27,8 +27,7 @@ No network, no Redis, no Postgres — in-memory fakes.
 
 from __future__ import annotations
 
-import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from unittest.mock import AsyncMock, Mock
 
 import pytest

@@ -49,7 +49,7 @@ the loser term is suppressed so one signal is never double-counted.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 #: The zone-reveal map beat length (Bible 15–30s range). 15s is the
 #: range floor and the audit's adapted value — never 7s or 8s.

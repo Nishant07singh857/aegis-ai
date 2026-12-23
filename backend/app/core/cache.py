@@ -48,6 +48,7 @@ class CacheManager:
         """Disconnect from Redis"""
         if self._redis:
             await self._redis.close()
+            self._redis = None
     
     def _make_key(self, key: str) -> str:
         """Create namespaced cache key"""
@@ -94,12 +95,26 @@ class CacheManager:
             return False
     
     async def exists(self, key: str) -> bool:
-        """Check if key exists in cache"""
-        return await self._redis.exists(self._make_key(key)) > 0
-    
+        """Check if key exists in cache.
+
+        Phase 44 (QA round): fail closed like get/set/delete — with
+        Redis down (or never connected, ``_redis is None``) this
+        raised AttributeError/ConnectionError out to callers.
+        """
+        try:
+            return await self._redis.exists(self._make_key(key)) > 0
+        except Exception as e:
+            logger.error(f"Cache exists error: {scrub_db_error_text(e)}")
+            return False
+
     async def increment(self, key: str, amount: int = 1) -> int:
-        """Increment a counter in cache"""
-        return await self._redis.incrby(self._make_key(key), amount)
+        """Increment a counter in cache; 0 when Redis is unavailable
+        (same fail-closed shape as the neighbouring cache methods)."""
+        try:
+            return await self._redis.incrby(self._make_key(key), amount)
+        except Exception as e:
+            logger.error(f"Cache increment error: {scrub_db_error_text(e)}")
+            return 0
     
     async def get_or_set(
         self,
@@ -112,11 +127,13 @@ class CacheManager:
         if value is not None:
             return value
         
-        # Compute value
-        if asyncio.iscoroutinefunction(factory):
-            value = await factory()
-        else:
-            value = factory()
+        # Compute value. Phase 44: a factory RETURNING a coroutine
+        # (e.g. lambda: async_func()) is not itself a coroutine
+        # function — the coroutine was cached as its repr string and
+        # returned un-awaited. Await awaitables either way.
+        value = factory()
+        if asyncio.iscoroutine(value):
+            value = await value
         
         # Cache it
         await self.set(key, value, ttl)

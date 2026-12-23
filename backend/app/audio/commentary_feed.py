@@ -33,7 +33,6 @@ import asyncio
 import errno
 import os
 import shutil
-import struct
 import subprocess
 import threading
 import time

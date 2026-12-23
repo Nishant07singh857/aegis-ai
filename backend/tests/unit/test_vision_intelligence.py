@@ -22,7 +22,7 @@ No network, no Redis, no Postgres — in-memory fakes + sqlite.
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -516,12 +516,12 @@ async def test_flagger_semi_auto_and_manual_suggest_only():
         triggered = []
         published = []
 
-        async def trigger(story_id, username):
-            triggered.append(story_id)
+        async def trigger(story_id, username, _triggered=triggered):
+            _triggered.append(story_id)
             return {"id": story_id}
 
-        async def publish(event_type, data):
-            published.append((event_type, data))
+        async def publish(event_type, data, _published=published):
+            _published.append((event_type, data))
 
         flagger = _flagger(clock, mode=mode, trigger=trigger, publish=publish)
         flag = await flagger.on_zone_swing("m-1", "team-a")

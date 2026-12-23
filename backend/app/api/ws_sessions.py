@@ -70,7 +70,7 @@ def register(websocket, user_id: Optional[str]) -> None:
         loop = None
     with _LOCK:
         _SOCKETS[id(websocket)] = (
-            websocket, str(user_id) if user_id else None, loop,
+            websocket, str(user_id) if user_id is not None and user_id != "" else None, loop,
         )
 
 
@@ -86,7 +86,7 @@ def user_id_for(websocket) -> Optional[str]:
 
 
 def is_revoked(user_id: Optional[str]) -> bool:
-    if not user_id:
+    if user_id is None or user_id == "":
         return False
     with _LOCK:
         return str(user_id) in _REVOKED_USER_IDS
@@ -96,7 +96,7 @@ def clear_revocation(user_id: str) -> None:
     """Reactivation hook: allow NEW sockets for this principal again.
     Sockets closed at revocation time stay closed (the client must
     reconnect and re-authenticate)."""
-    if not user_id:
+    if user_id is None or user_id == "":
         return
     with _LOCK:
         _REVOKED_USER_IDS.discard(str(user_id))
@@ -133,7 +133,7 @@ async def revoke_users(user_ids: Iterable[str]) -> int:
     ids are ignored. The revoked mark persists (blocking fan-out to any
     later socket under the same id) until ``clear_revocation``.
     """
-    ids = {str(u) for u in user_ids if u}
+    ids = {str(u) for u in user_ids if u is not None and u != ""}
     if not ids:
         return 0
     with _LOCK:

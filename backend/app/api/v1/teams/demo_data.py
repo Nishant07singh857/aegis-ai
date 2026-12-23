@@ -1,8 +1,10 @@
-"""Demo team data for AEGIS AI.
+"""Demo team data for AEGIS AI — DEMO_MODE only, never a live fallback.
 
-Fallback dataset used when the database is unreachable or the teams table is
-empty. Also the in-memory source of truth for the match simulator and the
-other inline demo endpoints in ``app/main.py`` (imported there as ``TEAMS``).
+Served ONLY when ``DEMO_MODE`` is enabled (see ``app/main.py``, imported
+there as ``TEAMS`` for the match simulator and inline demo endpoints).
+With DEMO_MODE off these squads are never served — in particular they are
+NOT a fallback when the database is unreachable or the teams table is
+empty; those paths return honest empty/503 responses instead.
 
 These are placeholder/demonstration squads — no live data is implied.
 """

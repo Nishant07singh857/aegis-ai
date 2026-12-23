@@ -18,7 +18,6 @@ them claim detection quality — that comes from ``evaluate.py`` on real
 footage, which this VM cannot run.
 """
 
-import os
 from types import SimpleNamespace
 
 import numpy as np

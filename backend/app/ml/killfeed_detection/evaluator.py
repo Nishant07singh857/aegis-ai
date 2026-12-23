@@ -124,6 +124,7 @@ class EvalReport:
             for c in self.classes
         )
         warn = "\n".join(f"- {w}" for w in self.warnings)
+        warn_block = "**Warnings:**\n" + warn + "\n" if warn else ""
         return (
             f"# Kill-feed evaluation report\n\n"
             f"- weights: `{self.weights}`\n- split: `{self.split}` "
@@ -135,7 +136,7 @@ class EvalReport:
             f"mAP@0.5:0.95={self.mean_map50_95:.3f}\n\n"
             f"**Speed:** {self.inference_ms_per_image:.1f} ms/image "
             f"({self.fps:.1f} FPS)\n\n"
-            f"{'**Warnings:**\n' + warn + chr(10) if warn else ''}"
+            f"{warn_block}"
             f"_Detection has no single 'accuracy %' — read the per-class rows._\n"
         )
 

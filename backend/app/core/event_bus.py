@@ -737,6 +737,15 @@ class EventBus:
             filter_func=filter_func,
         )
         
+        # Phase 44: re-subscribing an existing id REPLACES it. The
+        # old type registrations were left behind (and duplicates
+        # appended), so a replaced subscriber kept receiving its old
+        # event types and unsubscribe() could not clean them up.
+        if subscriber_id in self._subscribers:
+            self.unsubscribe(subscriber_id)
+        event_types = list(dict.fromkeys(event_types))
+        subscriber.event_types = set(event_types)
+
         # Register subscriber
         self._subscribers[subscriber_id] = subscriber
         
@@ -766,7 +775,10 @@ class EventBus:
         # Remove from type subscribers
         for event_type in subscriber.event_types:
             if event_type in self._type_subscribers:
-                self._type_subscribers[event_type].remove(subscriber_id)
+                self._type_subscribers[event_type] = [
+                    sid for sid in self._type_subscribers[event_type]
+                    if sid != subscriber_id
+                ]
                 if not self._type_subscribers[event_type]:
                     del self._type_subscribers[event_type]
         
@@ -808,17 +820,31 @@ class EventBus:
                 seen_ids.add(sid)
                 subscriber_ids.append(sid)
         
+        # Phase 44: honour subscriber priority (documented "higher
+        # first", never implemented — dispatch was alphabetical by
+        # alias then registration order).
+        subscriber_ids.sort(
+            key=lambda sid: -getattr(self._subscribers.get(sid), "priority", 0))
         for subscriber_id in subscriber_ids:
             if subscriber_id not in self._subscribers:
                 continue
-            
+
             subscriber = self._subscribers[subscriber_id]
-            
+
             if not subscriber.is_active:
                 continue
-            
-            # Apply filter
-            if subscriber.filter_func and not subscriber.filter_func(event):
+
+            # Apply filter — Phase 44: a raising filter used to abort
+            # the whole dispatch (remaining subscribers never called,
+            # publish returned None). Isolate it like a callback error.
+            try:
+                if subscriber.filter_func and not subscriber.filter_func(event):
+                    continue
+            except Exception as e:
+                logger.error(
+                    f"Subscriber {subscriber_id} filter error: {_scrubbed_text(e)}",
+                    event_type=event_type,
+                )
                 continue
             
             # Call subscriber
@@ -1014,8 +1040,11 @@ class EventBus:
         
         self._dead_letter_queue.append(record)
         
-        # Trim if too large
-        if len(self._dead_letter_queue) > self.max_dead_letter_queue:
+        # Trim if too large (Phase 44: cap 0 kept EVERYTHING via
+        # [-0:] == the whole list; cap<=0 means keep none)
+        if self.max_dead_letter_queue <= 0:
+            self._dead_letter_queue = []
+        elif len(self._dead_letter_queue) > self.max_dead_letter_queue:
             self._dead_letter_queue = self._dead_letter_queue[-self.max_dead_letter_queue:]
         
         self._stats["dead_letter_size"] = len(self._dead_letter_queue)
@@ -1063,8 +1092,10 @@ class EventBus:
         
         self._event_history[match_id].append(record)
         
-        # Trim history
-        if len(self._event_history[match_id]) > self.max_history_per_match:
+        # Trim history (cap<=0 keeps none — [-0:] kept everything)
+        if self.max_history_per_match <= 0:
+            self._event_history[match_id] = []
+        elif len(self._event_history[match_id]) > self.max_history_per_match:
             self._event_history[match_id] = \
                 self._event_history[match_id][-self.max_history_per_match:]
     
@@ -1081,6 +1112,7 @@ class EventBus:
         if event_type:
             events = [e for e in events if e.event.event_type == event_type]
         
+        offset = max(0, int(offset)); limit = max(0, int(limit))
         events = events[offset:offset + limit]
         
         return [e.event.model_dump() for e in events]
@@ -1127,12 +1159,14 @@ class EventBus:
         Yields:
             Events in chronological order
         """
-        events = self._event_history.get(match_id, [])
-        
-        if from_timestamp_ms:
+        # Phase 44: copy — sorting the history list in place mutated
+        # stored order; timestamp 0 is a valid bound, not "unset".
+        events = list(self._event_history.get(match_id, []))
+
+        if from_timestamp_ms is not None:
             events = [e for e in events if e.event.timestamp_ms >= from_timestamp_ms]
-        
-        if to_timestamp_ms:
+
+        if to_timestamp_ms is not None:
             events = [e for e in events if e.event.timestamp_ms <= to_timestamp_ms]
         
         if event_types:
@@ -1144,13 +1178,16 @@ class EventBus:
         # Replay with timing
         last_timestamp = None
         for record in events:
-            if last_timestamp and speed > 0:
+            if last_timestamp is not None and speed > 0:
                 delay = (record.event.timestamp_ms - last_timestamp) / 1000.0 / speed
                 if delay > 0:
                     await asyncio.sleep(min(delay, 5.0))  # Cap at 5 seconds
             
-            record.event.status = EventStatus.REPLAYED
-            yield record.event.model_dump()
+            # Phase 44 (Batch D): status lives on EventRecord, not on
+            # the pydantic BaseEvent — record.event.status raised
+            # ValueError, so any non-empty replay crashed.
+            record.status = EventStatus.REPLAYED
+            yield {**record.event.model_dump(), "status": record.status.value}
             
             last_timestamp = record.event.timestamp_ms
     

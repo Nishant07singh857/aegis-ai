@@ -56,7 +56,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import os
-import threading
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -84,15 +83,10 @@ from .detectors.minimap_reader import MinimapReader
 from .detectors.utility_detector import UtilityDetector
 from .detectors.zone_detector import ZoneDetector
 from ..db.error_scrub import scrub_db_error_text
+from .feed_schemas import feed_schemas as _feed_schemas
 
 log = structlog.get_logger("aegis.vision.runtime")
 
-# NormalizedEvent / FeedEventType are imported lazily so this module stays
-# importable in minimal environments (schemas.py only needs pydantic, but
-# importing app.services at module top would drag SQLAlchemy via
-# app.services.__init__ -> match_service).
-_schemas = None
-_schemas_lock = threading.Lock()
 
 
 def _default_killfeed_detector():
@@ -106,40 +100,6 @@ def _default_killfeed_detector():
     from app.ml.vision_wiring import build_killfeed_detector
 
     return build_killfeed_detector()
-
-
-def _feed_schemas():
-    global _schemas
-    if _schemas is not None:
-        return _schemas
-    # Serialized: two detector worker threads racing the first import can
-    # otherwise deadlock on the module import lock. (The service __init__
-    # also warms this import eagerly, so the race should never happen here.)
-    with _schemas_lock:
-        if _schemas is not None:
-            return _schemas
-        try:
-            from app.services.feed_adapter import schemas as mod
-        except ImportError:  # pragma: no cover - repo-layout guard
-            import importlib.util
-            import pathlib
-            import sys
-
-            path = (
-                pathlib.Path(__file__).resolve().parent.parent
-                / "services"
-                / "feed_adapter"
-                / "schemas.py"
-            )
-            name = "aegis_feed_adapter_schemas_rt"
-            spec = importlib.util.spec_from_file_location(name, str(path))
-            if spec is None or spec.loader is None:  # pragma: no cover
-                raise
-            mod = importlib.util.module_from_spec(spec)
-            sys.modules[name] = mod
-            spec.loader.exec_module(mod)
-        _schemas = mod
-    return _schemas
 
 
 #: Async callable the service uses to publish one NormalizedEvent.
@@ -327,6 +287,7 @@ class VisionCaptureService:
         # plus a throttle timestamp for progress (non-completion) emits.
         self._heal_active: Dict[str, bool] = {}
         self._last_heal_emit = 0.0
+        self._last_heal_emit_by_type: Dict[str, float] = {}
         # loot: temporal confirmation. candidates: [(type, x, y, first_seen)]
         # before an object is reported it must re-appear on a later pass
         # (real death crates persist; noise hits do not).
@@ -689,6 +650,9 @@ class VisionCaptureService:
         now = time.time()
         dedup_window = {"grenade": 3.0, "molotov": 8.0, "smoke": 10.0, "stun": 5.0}
         needs_confirmation = {"smoke", "molotov"}
+        # Phase 44: duplicate boxes in ONE pass are one sighting —
+        # they used to satisfy the two-sighting confirmation alone.
+        _seen_buckets = set()
         for det_event in self._extra_of(result, self._utility.name).get("events", []):
             utype = str(det_event.get("type") or "")
             if not utype:
@@ -698,6 +662,9 @@ class VisionCaptureService:
                 bucket = (utype, round(float(pos[0]) / 50), round(float(pos[1]) / 50))
             except (TypeError, ValueError, IndexError):
                 continue
+            if bucket in _seen_buckets:
+                continue
+            _seen_buckets.add(bucket)
             window = dedup_window.get(utype, 5.0)
             last = self._utility_emitted.get(bucket, 0.0)
             if now - last < window:
@@ -877,8 +844,12 @@ class VisionCaptureService:
             # Active (in-progress) sighting.
             first_sighting = not self._heal_active.get(heal_type)
             self._heal_active[heal_type] = True
-            if first_sighting and now - self._last_heal_emit >= 5.0:
+            # Phase 44: throttle per heal type — one global timestamp
+            # consumed a second type's first sighting silently (its
+            # "started" event never emitted).
+            if first_sighting and now - self._last_heal_emit_by_type.get(heal_type, 0.0) >= 5.0:
                 self._last_heal_emit = now
+                self._last_heal_emit_by_type[heal_type] = now
                 events.append(
                     schemas.NormalizedEvent(
                         event_type=schemas.FeedEventType.HEALING,
@@ -909,6 +880,7 @@ class VisionCaptureService:
         events: List[Any] = []
         now = time.time()
         objects = self._extra_of(result, self._loot.name).get("objects", [])
+        _seen_loot = set()  # Phase 44: same-pass duplicates = 1 sighting
         for obj in objects:
             loot_type = str(obj.get("type") or "")
             pos = obj.get("position") or (0.0, 0.0)
@@ -918,6 +890,10 @@ class VisionCaptureService:
                 continue
             if not loot_type:
                 continue
+            _loot_key = (loot_type, round(x), round(y))
+            if _loot_key in _seen_loot:
+                continue
+            _seen_loot.add(_loot_key)
             # Already reported this episode?
             reported = any(
                 t == loot_type

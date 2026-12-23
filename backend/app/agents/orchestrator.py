@@ -55,10 +55,12 @@ from .observer_agents import (
     CinematicController,
 )
 # NOTE (H33): ObserverDirector (director_ai.py), POVSelector,
-# SafetyController and PlaybookManager are intentionally NOT imported
-# here. That stack self-declares "SUPERSEDED by live_director, do not
-# wire"; this orchestrator must never construct it, or starting the
-# orchestrator would run two directors at once.
+# SafetyController and PlaybookManager are intentionally NOT directly
+# imported or constructed here. (Importing the observer_agents package
+# for CinematicController loads those modules transitively via its
+# __init__ re-exports — loaded is not wired.) That stack self-declares
+# "SUPERSEDED by live_director, do not wire"; starting the orchestrator
+# must never run two directors at once.
 from .commentary_agents import (
     ScriptGenerator, EmotionEngine, HypeDetector,
     VoiceSynthesizer, CasterMemory, LanguageManager,
@@ -71,10 +73,12 @@ from .prediction_agents import (
     ZonePredictor,
 )
 # NOTE (H-4, Phase 40): FightPredictor, SurvivalPredictor and
-# WinnerPredictor are intentionally NOT imported here. They fabricate
-# probabilities from uncalibrated constants ("DORMANT — NEVER WIRE
-# WITHOUT CALIBRATION" in each module); this orchestrator must never
-# construct them, or starting it would silently activate fabricators.
+# WinnerPredictor are intentionally NOT directly imported or
+# constructed here. (Importing prediction_agents for ZonePredictor
+# loads their modules transitively via its __init__ re-exports —
+# loaded is not wired.) They fabricate probabilities from
+# uncalibrated constants ("DORMANT — NEVER WIRE WITHOUT CALIBRATION"
+# in each module); constructing them would activate fabricators.
 from .narrative_agents import (
     StorylineBuilder, RivalryTracker, ComebackDetector, DocumentaryGenerator,
 )
@@ -89,9 +93,11 @@ from .referee_agents import (
     RuleEnforcer, DisputeResolver,
 )
 from ..db.error_scrub import scrub_db_error_text
-# NOTE (H-4, Phase 40): CheatingDetector is intentionally NOT imported
-# here, for the same reason as the three predictors above — it would
-# fabricate cheating verdicts from uncalibrated constants if wired.
+# NOTE (H-4, Phase 40): CheatingDetector is intentionally NOT
+# directly imported or constructed here (the referee_agents package
+# __init__ loads its module transitively — loaded is not wired), for
+# the same reason as the three predictors above — it would fabricate
+# cheating verdicts from uncalibrated constants if wired.
 
 logger = structlog.get_logger("aegis.agents.orchestrator")
 

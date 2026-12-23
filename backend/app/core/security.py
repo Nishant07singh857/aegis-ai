@@ -6,6 +6,7 @@ JWT authentication, API keys, rate limiting, encryption
 
 import hashlib
 import secrets
+import threading
 import time
 from typing import Optional, Dict, Tuple
 from datetime import datetime, timedelta
@@ -64,9 +65,14 @@ def _role_from_legacy_payload(payload: dict) -> str:
     role = payload.get("role")
     if role in VALID_ROLES:
         return role
-    if payload.get("is_superuser") or "admin" in (payload.get("scopes") or []):
+    # Phase 44: scopes must be a list/tuple — a STRING scopes claim made
+    # ``"admin" in "notadmin"`` a substring test (privilege escalation
+    # shape), and a truthy non-bool is_superuser ("false") read as True.
+    raw_scopes = payload.get("scopes")
+    scopes = raw_scopes if isinstance(raw_scopes, (list, tuple)) else []
+    if payload.get("is_superuser") is True or "admin" in scopes:
         return "admin"
-    if "operator" in (payload.get("scopes") or []):
+    if "operator" in scopes:
         return "operator"
     return "viewer"
 
@@ -107,6 +113,7 @@ class SecurityManager:
         
         # Rate limiting
         self._rate_limits: Dict[str, list] = {}
+        self._rate_limit_lock = threading.Lock()
         
         logger.info("SecurityManager initialized")
     
@@ -195,17 +202,48 @@ class SecurityManager:
             if payload.get("type") != "access":
                 logger.warning("Token rejected: not an access token")
                 return None
+            # Phase 44: claim-shape validation. A signed token missing
+            # exp used to crash decode (fromtimestamp(None) TypeError
+            # escaped as a 500); non-list scopes / non-bool is_superuser
+            # / non-str identity claims are malformed, fail closed.
+            exp_raw = payload.get("exp")
+            if not isinstance(exp_raw, (int, float)) or isinstance(exp_raw, bool):
+                logger.warning("Token rejected: missing/invalid exp claim")
+                return None
+            # Phase 44 (QA round): a signed token with exp=1e30 passed
+            # PyJWT's expiry check, then datetime.fromtimestamp()
+            # raised OverflowError out of decode_token (500). Range-
+            # check to the representable datetime span (0001-01-01 to
+            # 9999-12-31 UTC) so absurd exp fails closed cleanly; the
+            # conversion below is additionally guarded for platforms
+            # with a narrower time_t.
+            if not (-62135596800 <= exp_raw <= 253402300799):
+                logger.warning("Token rejected: exp claim out of range")
+                return None
+            try:
+                exp_dt = datetime.fromtimestamp(exp_raw)
+            except (OverflowError, OSError, ValueError):
+                logger.warning("Token rejected: exp claim out of range")
+                return None
+            if not isinstance(payload.get("sub"), str) or not payload.get("sub"):
+                logger.warning("Token rejected: missing/invalid sub claim")
+                return None
+            raw_scopes = payload.get("scopes", [])
+            if not isinstance(raw_scopes, (list, tuple)):
+                logger.warning("Token rejected: scopes claim is not a list")
+                return None
 
             return TokenPayload(
                 user_id=payload.get("sub"),
-                username=payload.get("username", ""),
-                is_superuser=payload.get("is_superuser", False),
-                scopes=payload.get("scopes", []),
+                username=payload.get("username", "")
+                if isinstance(payload.get("username", ""), str) else "",
+                is_superuser=payload.get("is_superuser") is True,
+                scopes=[str(x) for x in raw_scopes],
                 role=_role_from_legacy_payload(payload),
                 team_id=payload.get("team_id"),
                 tournament_id=payload.get("tournament_id"),
                 email=payload.get("email"),
-                exp=datetime.fromtimestamp(payload.get("exp")),
+                exp=exp_dt,
             )
         except jwt.ExpiredSignatureError:
             logger.warning("Token expired")
@@ -263,26 +301,32 @@ class SecurityManager:
         max_requests: int = 100,
         window_seconds: int = 60,
     ) -> bool:
-        """Check if request is within rate limit"""
-        now = time.time()
-        window_start = now - window_seconds
-        
-        if key not in self._rate_limits:
-            self._rate_limits[key] = []
-        
-        # Remove old entries
-        self._rate_limits[key] = [
-            t for t in self._rate_limits[key] if t > window_start
-        ]
-        
-        # Check limit
-        if len(self._rate_limits[key]) >= max_requests:
+        """Check if request is within rate limit.
+
+        Phase 44: thread-safe (sync callers may run on worker threads),
+        degenerate limits fail closed instead of open (window<=0 used
+        to prune every entry and admit unlimited requests; max<=0
+        admits none), and empty buckets are pruned so the key map
+        cannot grow unboundedly with one-shot keys.
+        """
+        if max_requests <= 0:
             return False
-        
-        # Add current request
-        self._rate_limits[key].append(now)
-        return True
-    
+        window = max(1, int(window_seconds))
+        now = time.time()
+        window_start = now - window
+        with self._rate_limit_lock:
+            entries = [t for t in self._rate_limits.get(key, [])
+                       if t > window_start]
+            if len(entries) >= max_requests:
+                if entries:
+                    self._rate_limits[key] = entries
+                else:
+                    self._rate_limits.pop(key, None)
+                return False
+            entries.append(now)
+            self._rate_limits[key] = entries
+            return True
+
     def get_rate_limit_remaining(
         self,
         key: str,
@@ -290,14 +334,19 @@ class SecurityManager:
         window_seconds: int = 60,
     ) -> int:
         """Get remaining rate limit for a key"""
+        if max_requests <= 0:
+            return 0
+        window = max(1, int(window_seconds))
         now = time.time()
-        window_start = now - window_seconds
-        
-        if key not in self._rate_limits:
-            return max_requests
-        
-        current = len([t for t in self._rate_limits[key] if t > window_start])
-        return max(0, max_requests - current)
+        window_start = now - window
+        with self._rate_limit_lock:
+            entries = [t for t in self._rate_limits.get(key, [])
+                       if t > window_start]
+            if entries:
+                self._rate_limits[key] = entries
+            else:
+                self._rate_limits.pop(key, None)
+        return max(0, max_requests - len(entries))
 
 
 # Global security instance

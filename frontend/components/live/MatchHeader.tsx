@@ -1,7 +1,7 @@
 'use client';
 
 import type { Team } from '../../lib/useLiveSocket';
-import { Card, Badge, EmptyState } from '../ui';
+import { Card, Badge } from '../ui';
 
 export interface LiveMatch {
   id: string;

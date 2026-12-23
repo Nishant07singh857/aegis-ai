@@ -50,7 +50,6 @@ mismatched spaces produce no record.
 
 from __future__ import annotations
 
-import os
 import re
 import time
 import uuid
@@ -60,6 +59,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import structlog
 
 from app.core.event_bus import EventBus, EventRecord
+from app.env_utils import env_positive_float as _env_float
 
 from .engine import as_point, estimate_arc
 from .store import TrajectoryStore, trajectory_store
@@ -117,15 +117,6 @@ def is_grenade_utility(utility_type: Any) -> bool:
     return token in GRENADE_UTILITY_TYPES or "grenade" in token
 
 
-def _env_float(name: str) -> Optional[float]:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return None
-    try:
-        value = float(raw)
-    except ValueError:
-        return None
-    return value if value > 0 else None
 
 
 @dataclass

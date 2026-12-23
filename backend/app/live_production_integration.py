@@ -1,5 +1,14 @@
 """
-AEGIS AI — FULL PRODUCTION INTEGRATION v2.0
+⚠ DORMANT STANDALONE SCRIPT — NOT the production path (Phase 44 label).
+Nothing in the running app imports this module; the live product is
+``app.main`` + ``app.broadcast``. This script hardcodes a simulated
+16-team BGIS registry (``BGIS_TEAMS``) and even simulates a kill when
+a video has none (see "SIMULATION FALLBACK" below), so its output must
+never be presented as real match data. It is kept only as the last
+importer of the deprecated ``app.production`` OBS stack; migrating or
+deleting it is what unblocks removing that stack.
+
+AEGIS AI — FULL PRODUCTION INTEGRATION v2.0 (historical title)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 This is the MASTER script that wires ALL modules together:
 

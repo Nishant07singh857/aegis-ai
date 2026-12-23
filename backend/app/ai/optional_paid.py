@@ -18,6 +18,7 @@ templates. Zero paid API spend unless the operator opts in.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 import time
@@ -66,11 +67,14 @@ class OpenAIProvider(LLMProvider):
     def available(self) -> bool:
         if not _paid_llm_enabled() or not self._api_key:
             return False
+        # Availability probe only: find_spec avoids importing the SDK.
+        # Note: find_spec proves presence, not importability — a
+        # present-but-broken SDK still reports available here and
+        # surfaces as ProviderUnavailableError in generate().
         try:
-            import openai  # lazy: SDK not required at import time
-        except ImportError:
+            return importlib.util.find_spec("openai") is not None
+        except (ImportError, ValueError):
             return False
-        return True
 
     def generate(self, prompt: str, **kwargs: Any) -> str:
         try:
@@ -129,11 +133,13 @@ class GeminiProvider(LLMProvider):
     def available(self) -> bool:
         if not _paid_llm_enabled() or not self._api_key:
             return False
+        # Availability probe only: find_spec avoids importing the SDK.
+        # Presence != importability (see OpenAIProvider.available).
+        # (find_spec on a submodule raises if the parent package is absent.)
         try:
-            import google.generativeai  # lazy: SDK not required at import time
-        except ImportError:
+            return importlib.util.find_spec("google.generativeai") is not None
+        except (ImportError, ValueError):
             return False
-        return True
 
     def generate(self, prompt: str, **kwargs: Any) -> str:
         try:

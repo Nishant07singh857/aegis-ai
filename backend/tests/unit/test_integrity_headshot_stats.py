@@ -372,7 +372,7 @@ def _ingest_client(principal):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from app.api.deps import TokenPayload, get_current_user
+    from app.api.deps import get_current_user
     from app.api.v1.feed.router import router as feed_router
     from app.db.session import get_db
     from app.services.feed_adapter import feed_service

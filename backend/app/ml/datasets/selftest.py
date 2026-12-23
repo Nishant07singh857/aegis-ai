@@ -32,7 +32,6 @@ import tempfile
 import numpy as np
 
 from .auto_labeler import (
-    MANIFEST_COLUMNS,
     build_dataset,
     join_events_to_frames,
     load_events,

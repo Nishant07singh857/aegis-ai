@@ -53,7 +53,7 @@ import logging
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -334,7 +334,6 @@ class StreamService:
         bilingual (dual_track). Otherwise None — single-track path stays.
         """
         try:
-            import os as _os
 
             from app.audio.commentary_feed import get_commentary_feed
             from app.audio.commentary_modes import get_commentary_mode_service

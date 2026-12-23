@@ -20,7 +20,6 @@ The held-out set (data/phase23_work/heldout/) is deliberately NOT used
 here — W5 measures accuracy on it independently.
 """
 
-import os
 from pathlib import Path
 
 import numpy as np

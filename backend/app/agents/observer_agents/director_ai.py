@@ -25,7 +25,7 @@ from enum import Enum
 from collections import deque
 import structlog
 
-from ..base_agent import BaseAgent, AgentConfig, AgentPriority
+from ..base_agent import BaseAgent, AgentConfig
 from ...core.event_bus import EventBus, EventRecord, EventPriority
 from ...config import settings
 from .pov_selector import POVSelector, POVCandidate, FeedType, CameraMode as POVCameraMode

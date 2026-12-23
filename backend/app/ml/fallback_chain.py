@@ -147,10 +147,17 @@ class ChainedDetector:
         ]
 
     def set_config(self, **kwargs: Any) -> None:
+        # Phase 44: isolate per link (like reset/get_config already
+        # do) — a trained link raising on an unknown key used to
+        # prevent the heuristic from ever receiving the config.
         for link in (self.trained, self.heuristic):
             fn = getattr(link, "set_config", None)
             if link is not None and callable(fn):
-                fn(**kwargs)
+                try:
+                    fn(**kwargs)
+                except Exception as exc:
+                    self._log.warning(
+                        "set_config_failed", error=scrub_db_error_text(exc))
 
     def get_config(self) -> Dict[str, Any]:
         cfg: Dict[str, Any] = {"chain": self.name, "require_model_boxes": self.require_model_boxes}
@@ -206,7 +213,7 @@ class ChainedDetector:
         try:
             extra = getattr(result, "extra_data", None)
             if isinstance(extra, dict):
-                extra.setdefault("chain_source", source)
+                extra["chain_source"] = source  # Phase 44: never stale
         except Exception:
             pass
 

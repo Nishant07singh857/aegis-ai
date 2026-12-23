@@ -997,6 +997,15 @@ async def authenticate_checked(
     payload = authenticate_token_or_key(bearer, api_key)
     if payload is None:
         return None
+    if payload is ADMIN_PRINCIPAL:
+        # Phase 44: the principal came from the X-API-Key path (the
+        # shared singleton is only ever returned for a verified static
+        # key). A stale/invalid Bearer header sent ALONGSIDE a valid
+        # key must not route this into the JWT checks below — that
+        # broke the break-glass key exactly when the operator
+        # kill-switch was on (is_operator_principal(ADMIN) + disabled
+        # -> None), while the key alone worked.
+        return payload
     if not (bearer and bearer.credentials):
         # X-API-Key path: no DB check by design, but _verify_api_key has
         # already consulted the Phase 35 runtime revocation registry, so
@@ -1113,9 +1122,10 @@ def principal_role(user: TokenPayload) -> str:
     role = (user.role or "").strip().lower()
     if role in VALID_ROLES:
         return role
-    if user.is_superuser or "admin" in (user.scopes or []):
+    _scopes = user.scopes if isinstance(user.scopes, (list, tuple)) else []
+    if user.is_superuser is True or "admin" in _scopes:
         return "admin"
-    if "operator" in (user.scopes or []):
+    if "operator" in _scopes:
         return "operator"
     return "viewer"
 

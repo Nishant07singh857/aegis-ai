@@ -43,6 +43,8 @@ write.
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
@@ -65,6 +67,11 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/director", tags=["Director"])
+
+# Phase 44: serialize camera writes — director state and the video
+# layer on-air slot are two stores updated in sequence; concurrent
+# requests interleaved them (director=slot A, video=slot B).
+_CAMERA_WRITE_LOCK = asyncio.Lock()
 
 
 def _mode_conflict() -> HTTPException:
@@ -334,22 +341,23 @@ async def set_director_camera(
     capture manager's on-air selection in sync so
     GET /api/v1/video/status agrees with the director state.
     """
-    try:
-        state = await director_service.set_camera(
-            payload.slot, updated_by=user.username
-        )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid camera selection.")
-        )
-    except DirectorModeError:
-        raise _mode_conflict()
-    # Keep the video layer's on-air selection consistent (lazy import:
-    # the video router pulls DB context; both are loaded by main.py).
-    from app.api.v1.video.router import multi_device_manager
+    async with _CAMERA_WRITE_LOCK:
+        try:
+            state = await director_service.set_camera(
+                payload.slot, updated_by=user.username
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=client_error_detail(exc, fallback="Invalid camera selection.")
+            )
+        except DirectorModeError:
+            raise _mode_conflict()
+        # Keep the video layer's on-air selection consistent (lazy import:
+        # the video router pulls DB context; both are loaded by main.py).
+        from app.api.v1.video.router import multi_device_manager
 
-    await multi_device_manager.set_on_air(payload.slot, set_by=user.username)
-    return state
+        await multi_device_manager.set_on_air(payload.slot, set_by=user.username)
+        return state
 
 
 @router.post("/overlays", response_model=DirectorState)

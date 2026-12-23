@@ -25,7 +25,6 @@ import pytest
 from app.vision.capture.adb_controller import ADBController
 from app.vision.capture.frame_grabber import FrameGrabber
 from app.vision.capture.multi_device import (
-    FeedStatus,
     MultiDeviceCaptureManager,
     _next_backoff,
 )

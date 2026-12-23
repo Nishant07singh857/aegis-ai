@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+"""DORMANT (Phase 44 sweep): nothing in the running app, tests or
+scripts imports this module. Generic async SQLAlchemy CRUD repository
+kept for a future adoption-or-delete decision; do not treat it as
+part of the live path.
+"""
+
 from typing import Generic, Optional, Sequence, Type, TypeVar
 
 from sqlalchemy import delete, select

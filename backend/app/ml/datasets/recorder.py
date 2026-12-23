@@ -32,12 +32,11 @@ from __future__ import annotations
 
 import argparse
 import csv
-import math
 import os
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator, Optional, Union
 
 import numpy as np

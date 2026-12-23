@@ -198,7 +198,7 @@ def _make_hybrid_detector(base_cls, name: str, trained: Any,
         async def detect(self, frame, **kwargs):
             started = time.time()
             match_id = kwargs.get("match_id")
-            now = kwargs.get("now") or time.time()
+            now = kwargs.get("now") if kwargs.get("now") is not None else time.time()
 
             if self._trained is not None and frame is not None:
                 try:
@@ -216,7 +216,20 @@ def _make_hybrid_detector(base_cls, name: str, trained: Any,
                         b for b in (mresult.boxes or [])
                         if getattr(b, "label", "") == KILLFEED_ENTRY_CLASS
                     ]
-                    per_entry = self._read_entry_crops(frame, entries, match_id, now)
+                    try:
+                        per_entry = self._read_entry_crops(
+                            frame, entries, match_id, now)
+                    except Exception as exc:
+                        # Phase 44: a malformed entry box (NaN/inf
+                        # coords from the model) crashed detect()
+                        # instead of degrading to the heuristic.
+                        self._trained_failures += 1
+                        logger.warning(
+                            "hybrid_entry_crop_failed",
+                            error=scrub_db_error_text(exc)[:200],
+                            action="heuristic_fallback",
+                        )
+                        per_entry = []
                     if per_entry:
                         return self._entry_events_result(
                             frame, per_entry, started, mresult
@@ -279,7 +292,7 @@ def _make_hybrid_detector(base_cls, name: str, trained: Any,
                             label=str(getattr(box, "label", "")),
                         )
                     )
-                    labels.append(str(getattr(ev, "event_type", "knock")))
+                    labels.append(str(getattr(getattr(ev, "event_type", "knock"), "value", getattr(ev, "event_type", "knock"))))
                     try:
                         confs.append(
                             float(ev.payload.get("ocr_confidence", 0.0)) / 100.0

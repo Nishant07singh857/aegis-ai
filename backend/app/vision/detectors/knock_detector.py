@@ -154,8 +154,13 @@ class KnockDetector(BaseDetector):
         entries = []
         
         try:
-            import cv2
-            
+            # cv2 availability probe (the OCR path below does not call
+            # cv2 directly); absent cv2 -> ImportError path, no entries.
+            import importlib.util
+
+            if importlib.util.find_spec("cv2") is None:
+                raise ImportError("cv2 not installed")
+
             h, w = frame.shape[:2]
             
             # Extract feed region

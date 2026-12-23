@@ -91,7 +91,7 @@ class XTTSTrainer:
         logger.info("Then run the standard TTS training command with the generated LJSpeech dataset.")
         logger.info(f"Dataset location: {self.output_dir}")
         logger.info("Example command:")
-        logger.info(f"  tts --model_name tts_models/multilingual/multi-dataset/xtts_v2 \\")
+        logger.info("  tts --model_name tts_models/multilingual/multi-dataset/xtts_v2 \\")
         logger.info(f"      --dataset_path {self.output_dir} \\")
         logger.info("      --run_path /tmp/xtts_output \\")
         logger.info("      --language_idx en")

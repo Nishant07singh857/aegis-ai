@@ -14,7 +14,6 @@ WS wiring (coordinator adds to app/main.py lifespan — see docs):
 
 from __future__ import annotations
 
-import copy
 import time
 import uuid
 from datetime import datetime, timezone
@@ -29,8 +28,6 @@ from .highlights import HighlightDetector
 from .renderer import HighlightRenderer, RenderRecord, highlight_renderer
 from .schemas import Clip, DayReel, DayReelSegment, Highlight, Mark
 from app.agents.highlight.day_reel import (
-    DEFAULT_MAX_DURATION_MS,
-    DEFAULT_MAX_SEGMENTS,
     compile_day_reel,
     day_utc_label,
     from_replay_highlights,

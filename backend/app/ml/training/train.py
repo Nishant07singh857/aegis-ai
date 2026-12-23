@@ -124,7 +124,7 @@ def main(argv=None) -> int:
 
     data_yaml, prep = resolve_data_yaml(data_dir, out_dir, args)
     if prep.get("reused"):
-        print(f"dataset: using existing data.yaml (skipped manifest validation)")
+        print("dataset: using existing data.yaml (skipped manifest validation)")
     else:
         stats = prep.get("stats", {})
         print(f"dataset: {stats.get('num_boxes', '?')} boxes / "

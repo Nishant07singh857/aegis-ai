@@ -18,12 +18,11 @@ metres, km/h, free-cam/drone, X-ray — none appear in any output.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.core.event_bus import EventBus, EventPriority
+from app.core.event_bus import EventBus
 from app.services.director_service import DirectorService
 from app.services.live_director import LiveDirector
 from app.services.live_director.center_hold import (

@@ -48,7 +48,7 @@ import logging
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.exc import OperationalError, SQLAlchemyError

@@ -14,7 +14,7 @@ import logging
 from typing import List, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.service_cache import ServiceCache

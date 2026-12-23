@@ -35,7 +35,6 @@ import pytest
 from app.vision.capture.config import CaptureConfig
 from app.vision.capture.frame_grabber import CapturedFrame, FrameSource
 from app.vision.detectors.icon_matcher import (
-    MARGIN_THRESHOLD,
     IconMatcher,
     clamp_margin_threshold,
     gated_weapon,

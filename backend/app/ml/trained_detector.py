@@ -213,8 +213,11 @@ class TrainedDetector:
         """
         start = time.time()
 
-        if frame is None or not isinstance(frame, np.ndarray) or frame.ndim != 3:
-            raise ValueError("frame must be a BGR np.ndarray with ndim == 3")
+        if (frame is None or not isinstance(frame, np.ndarray)
+                or frame.ndim != 3 or frame.shape[2] != 3
+                or frame.shape[0] == 0 or frame.shape[1] == 0):
+            raise ValueError(
+                "frame must be a non-empty BGR np.ndarray (H, W, 3)")
 
         conf_threshold = float(kwargs.get("conf_threshold", self.config.conf_threshold))
         nms_iou = float(kwargs.get("nms_iou", self.config.nms_iou))
@@ -397,7 +400,8 @@ class TrainedDetector:
             pad = (0.0, 0.0)
         else:
             s = min(target_w / w, target_h / h)
-            new_w, new_h = int(round(w * s)), int(round(h * s))
+            new_w = min(target_w, max(1, int(round(w * s))))
+            new_h = min(target_h, max(1, int(round(h * s))))
             resized = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
             pad_x = (target_w - new_w) / 2.0
             pad_y = (target_h - new_h) / 2.0
@@ -430,6 +434,13 @@ class TrainedDetector:
         nms_iou: float,
         class_filter: Optional[List[str]],
     ) -> Tuple[List[DetectionBox], List[str], List[float]]:
+        if self.config.decode_mode not in ("direct", "rfdetr", "yolov8", "yolov5"):
+            # Phase 44: a typo'd decode_mode silently fell through to
+            # the yolov5 anchor decode — wrong boxes, no error.
+            raise ValueError(
+                f"unknown decode_mode {self.config.decode_mode!r}: "
+                "expected yolov5|yolov8|direct|rfdetr"
+            )
         if self.config.decode_mode == "direct":
             all_preds = [self._decode_direct(o) for o in outputs]
         elif self.config.decode_mode == "rfdetr":
@@ -445,7 +456,9 @@ class TrainedDetector:
         preds = np.concatenate(all_preds, axis=0) if all_preds else np.zeros((0, 6))
 
         keep_classes = None
-        if class_filter:
+        if class_filter is not None:
+            # Phase 44: an explicit EMPTY filter means keep NOTHING;
+            # truthiness made [] mean keep-everything.
             keep_classes = {self.config.classes.index(c) for c in class_filter
                             if c in self.config.classes}
 
@@ -456,9 +469,22 @@ class TrainedDetector:
         if preds.shape[0] == 0:
             return boxes, labels, confidences
 
+        # Phase 44: drop non-finite / out-of-range rows centrally.
+        # NaN boxes passed the fx2<=fx1 check (False for NaN) and
+        # shipped; inf confidence passed any threshold; a negative
+        # class_id indexed classes[-1] (the LAST class) as its label.
+        finite = np.isfinite(preds).all(axis=1)
+        preds = preds[finite]
+        if preds.shape[0] == 0:
+            return boxes, labels, confidences
+        preds = preds[(preds[:, 5] >= 0)
+                      & (preds[:, 5] == np.floor(preds[:, 5]))
+                      & (preds[:, 4] >= 0.0) & (preds[:, 4] <= 1.0)]
+        if preds.shape[0] == 0:
+            return boxes, labels, confidences
         for class_id in np.unique(preds[:, 5].astype(int)):
             cid = int(class_id)
-            if keep_classes is not None and cid not in keep_classes:
+            if cid < 0 or (keep_classes is not None and cid not in keep_classes):
                 continue
             cls_preds = preds[preds[:, 5] == class_id]
             cls_preds = cls_preds[cls_preds[:, 4] >= conf_threshold]
@@ -490,7 +516,7 @@ class TrainedDetector:
                 confidences.append(conf)
 
         # cap + sort by confidence desc
-        order = np.argsort([-b.confidence for b in boxes])[: self.config.max_detections]
+        order = np.argsort([-b.confidence for b in boxes])[: max(0, int(self.config.max_detections))]
         boxes = [boxes[i] for i in order]
         labels = [labels[i] for i in order]
         confidences = [confidences[i] for i in order]
@@ -563,6 +589,8 @@ class TrainedDetector:
                 f"classes) in output shape {arr.shape} — wrong decode_mode "
                 f"or wrong model?"
             )
+        if head.shape[1] == 0:
+            return np.zeros((0, 6), dtype=np.float64)
         boxes_xyxy = head[0:4, :].T          # (N, 4)
         scores = head[4:4 + num_classes, :].T  # (N, C), already sigmoided
         class_id = scores.argmax(axis=1)
@@ -684,7 +712,9 @@ class TrainedDetector:
                 f"config for this model?"
             )
         dets_arr = np.asarray(dets)
-        if dets_arr.ndim != 3 or dets_arr.shape[1] != labels_arr.shape[1]:
+        if (dets_arr.ndim != 3 or dets_arr.shape[-1] != 4
+                or dets_arr.shape[0] != labels_arr.shape[0]
+                or dets_arr.shape[1] != labels_arr.shape[1]):
             # Named outputs skip the shape-pair fallback's same-Q
             # check, so a malformed graph could reach d[qi] below
             # and die with IndexError (labels Q > dets Q) or

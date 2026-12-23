@@ -2,8 +2,14 @@
 """
 AEGIS AI - Shared exception hierarchy.
 
-All backend modules raise exceptions from this hierarchy so that API
-handlers, agents, and services can catch broad categories
+DORMANT (Phase 44 sweep): no module in the running app imports this
+hierarchy today — the sentence below describes the original intent,
+not current usage. Kept as the designated shared hierarchy if/when
+modules adopt it; do not assume raised errors are ``AegisError``.
+
+Intended design: all backend modules raise exceptions from this
+hierarchy so that API handlers, agents, and services can catch broad
+categories
 (:class:`AegisError`) or specific ones (``except NotFoundError``)
 without importing implementation details from each other.
 

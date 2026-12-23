@@ -1,28 +1,22 @@
 # backend/app/ml/detection_result.py
 """
-AEGIS AI - ML Detection Result Types (self-contained)
+AEGIS AI - Detection result types (canonical, single definition).
 
-Phase 15 (W3 - Model Integration) needs result objects that are
-drop-in compatible with the Phase 14 heuristic detectors
-(``backend/app/vision/detectors/base_detector.py``) — but the vision
-package is being edited concurrently, so these types are defined here
-on purpose instead of imported.
+``DetectionBox`` / ``DetectionResult`` / ``DetectionStatus`` live here
+and ONLY here (Phase 44 Batch C). ``vision/detectors/base_detector``
+re-exports them; do not re-define copies — the previous vision copy
+had diverged (zip-truncated filter_by_confidence, SUCCESS kept on
+empty filter) and broke isinstance across the ml/vision seam.
 
-Shape contract (identical names/semantics to Phase-14):
-    - ``DetectionBox``: x, y, width, height, confidence, label;
-      properties x1, y1, x2, y2, center, area;
-      methods to_tuple(), to_xyxy(), iou(), contains_point()
-    - ``DetectionResult``: detector_name, status, timestamp,
-      boxes/labels/confidences, frame_width/height,
-      processing_time_ms, source_id, extra_data;
-      property count; property is_successful;
-      methods get_best_detection(), filter_by_confidence(),
-      to_dict()
-    - ``DetectionStatus``: str enum with the same values
-      (success / low_confidence / failed / not_found / skipped)
-
-Status semantics mirror Phase-14 convention:
-    SUCCESS when at least one detection exists, NOT_FOUND when empty.
+Shape: DetectionBox(x, y, width, height, confidence, label) with
+x1/y1/x2/y2/center/area, to_tuple()/to_xyxy()/iou()/contains_point();
+DetectionResult(detector_name, status, timestamp, boxes/labels/
+confidences, frame_width/height, processing_time_ms, source_id,
+extra_data) with count/is_successful, get_best_detection(),
+filter_by_confidence(), to_dict(), from_compatible().
+DetectionStatus: success / low_confidence / failed / not_found /
+skipped. SUCCESS when at least one detection exists, NOT_FOUND when
+empty (filter_by_confidence demotes SUCCESS -> NOT_FOUND on empty).
 """
 
 import time
@@ -135,12 +129,12 @@ class DetectionResult:
         """Detection with the highest confidence, or None."""
         if not self.boxes:
             return None
-        # Defensive: confidences may be shorter than boxes in hand-built results.
-        n = min(len(self.boxes), len(self.confidences))
-        if n == 0:
-            return self.boxes[0]
-        best_idx = max(range(n), key=lambda i: self.confidences[i])
-        return self.boxes[best_idx]
+        # Phase 44: boxes beyond a short confidences list still carry
+        # their own box.confidence — ignoring them picked a weaker box.
+        def _conf(i):
+            return (self.confidences[i] if i < len(self.confidences)
+                    else self.boxes[i].confidence)
+        return self.boxes[max(range(len(self.boxes)), key=_conf)]
 
     def filter_by_confidence(self, threshold: float) -> "DetectionResult":
         """New result keeping only detections at/above ``threshold``."""
@@ -154,11 +148,18 @@ class DetectionResult:
             source_id=self.source_id,
             extra_data=self.extra_data.copy(),
         )
-        for box, label, conf in zip(self.boxes, self.labels, self.confidences):
+        # Phase 44: zip() silently dropped boxes when labels/
+        # confidences were short; fall back to box label/confidence.
+        for i, box in enumerate(self.boxes):
+            conf = (self.confidences[i] if i < len(self.confidences)
+                    else box.confidence)
+            label = self.labels[i] if i < len(self.labels) else box.label
             if conf >= threshold:
                 filtered.boxes.append(box)
                 filtered.labels.append(label)
                 filtered.confidences.append(conf)
+        if not filtered.boxes and filtered.status == DetectionStatus.SUCCESS:
+            filtered.status = DetectionStatus.NOT_FOUND
         return filtered
 
     def to_dict(self) -> Dict[str, Any]:

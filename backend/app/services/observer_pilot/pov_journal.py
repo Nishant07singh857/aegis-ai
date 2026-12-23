@@ -1,7 +1,8 @@
 # backend/app/services/observer_pilot/pov_journal.py
 """POV pilot journal — durable, failure-isolated writer (Phase 29, W4).
 
-Pattern copied from ``director_learning.journal.DecisionJournal``:
+Same pattern as ``director_learning.journal.DecisionJournal``
+(shared ``JournalSchedulingMixin`` for schedule/drain):
 synchronous ``record()`` entry points that never raise, an injectable
 session factory (default ``app.db.base.AsyncSessionLocal``), persists
 scheduled onto the running loop (stashed when there is none, flushed
@@ -18,7 +19,6 @@ the ring view used by the status surface when no loop/DB is handy.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import time
 import uuid
@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import structlog
 from ...db.error_scrub import scrub_db_error_text
+from ..journal_scheduling import JournalSchedulingMixin
 
 logger = structlog.get_logger("aegis.observer_pilot.journal")
 
@@ -49,7 +50,7 @@ def _ts_dt(epoch: Optional[float]) -> datetime:
     return datetime.now(timezone.utc)
 
 
-class POVJournal:
+class POVJournal(JournalSchedulingMixin):
     """Persisting POV-event writer. ``record()`` never raises."""
 
     def __init__(
@@ -179,28 +180,6 @@ class POVJournal:
                 r for r in records if r.get("slot_number") == int(slot_number)
             ]
         return records[-max(1, int(limit)):][::-1]
-
-    # ── scheduling / lifecycle ───────────────────────────────────
-
-    def _schedule(self, coro_factory: Callable[[], Any]) -> None:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self._pending.append(coro_factory)
-            return
-        task = loop.create_task(coro_factory())
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    async def drain(self) -> None:
-        """Flush stashed persists and await in-flight ones (tests)."""
-        pending, self._pending = self._pending, []
-        for factory in pending:
-            task = asyncio.ensure_future(factory())
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     def status(self) -> Dict[str, Any]:
         return {"stats": dict(self.stats), "ring_size": len(self._ring)}

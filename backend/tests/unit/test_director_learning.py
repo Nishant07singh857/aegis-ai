@@ -22,7 +22,6 @@ Covers the W1 contracts later waves build on:
 
 from __future__ import annotations
 
-import time
 from datetime import datetime, timedelta, timezone
 
 import pytest

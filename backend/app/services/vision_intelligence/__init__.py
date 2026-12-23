@@ -42,3 +42,28 @@ from .service import (  # noqa: F401
 )
 from .story_flagger import StoryAutoFlagger  # noqa: F401
 from .zone_state import ZoneAnalyticsState  # noqa: F401
+
+__all__ = [
+    "DISABLED_CHECKS",
+    "LIVE_CHECKS",
+    "VisionAntiCheatAnalyzer",
+    "checks_registry",
+    "DbSlotResolver",
+    "SlotResolver",
+    "StaticSlotResolver",
+    "TeamAttribution",
+    "extract_slot_number",
+    "AirdropTracker",
+    "DirectorDerivations",
+    "FightForecaster",
+    "KnockSessionTracker",
+    "RotationTracker",
+    "ZoneClock",
+    "compute_team_shape",
+    "VISION_EVENT_TYPES",
+    "VisionIntelligenceService",
+    "build_vision_intelligence_service",
+    "get_vision_intelligence_service",
+    "StoryAutoFlagger",
+    "ZoneAnalyticsState",
+]

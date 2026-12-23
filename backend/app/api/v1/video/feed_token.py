@@ -182,7 +182,13 @@ def verify_feed_token(
     if len(parts) != 3 or parts[0] != _TOKEN_VERSION:
         return False
     _, encoded, provided_sig = parts
-    signing_input = f"{_TOKEN_VERSION}.{encoded}".encode("ascii")
+    try:
+        # Phase 44: non-ASCII segments used to raise UnicodeEncodeError
+        # out of verify (documented never-raises) -> 500 on the feed.
+        signing_input = f"{_TOKEN_VERSION}.{encoded}".encode("ascii")
+        provided_sig.encode("ascii")
+    except (UnicodeEncodeError, AttributeError):
+        return False
     expected_sig = _b64url(
         hmac.new(key.encode("utf-8"), signing_input, hashlib.sha256).digest()
     )
@@ -195,7 +201,7 @@ def verify_feed_token(
     if not isinstance(payload, dict) or payload.get("scope") != _FEED_SCOPE:
         return False
     exp = payload.get("exp")
-    if not isinstance(exp, int):
+    if not isinstance(exp, int) or isinstance(exp, bool):
         return False
     epoch = int(now if now is not None else time.time())
     return exp > epoch
@@ -209,9 +215,11 @@ def token_expiry_iso(token: str, *, now: Optional[int] = None) -> Optional[str]:
         encoded = token.split(".")[1]
         payload = json.loads(_b64url_decode(encoded).decode("utf-8"))
         exp = payload["exp"]
+        if not isinstance(exp, int) or isinstance(exp, bool):
+            return None
+        return datetime.fromtimestamp(exp, tz=timezone.utc).isoformat()
     except Exception:
         return None
-    return datetime.fromtimestamp(exp, tz=timezone.utc).isoformat()
 
 
 _bearer_scheme = HTTPBearer(auto_error=False)

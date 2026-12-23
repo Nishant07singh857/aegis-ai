@@ -26,7 +26,6 @@ import pytest
 
 from app.services.replay.renderer import (
     HighlightRenderer,
-    RenderRecord,
     find_source_video,
     probe,
 )

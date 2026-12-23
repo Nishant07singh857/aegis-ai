@@ -275,17 +275,16 @@ export function DirectorOutputView({
   // until a game-stats feed records them (those templates render honestly).
   const players = usePlayerStats(api);
   const [polledState, setPolledState] = useState<DirectorState | null>(null);
-  const [stateError, setStateError] = useState<string | null>(null);
 
   const loadState = useCallback(async () => {
     try {
       const s = await getDirectorStateFrom(api, token ?? undefined);
       setPolledState(s);
-      setStateError(null);
-    } catch (e) {
+    } catch {
       // Capture sources may be unauthenticated; the WS director.state
-      // frames are the fallback. Record the error for honesty.
-      setStateError(e instanceof Error ? e.message : 'Director state unreachable.');
+      // frames are the fallback, so a failed poll is non-fatal here.
+      // (Phase 44: the error was previously stored in state that was
+      // never rendered — dead state removed rather than shown on air.)
     }
   }, [api, token]);
 

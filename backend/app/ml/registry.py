@@ -236,6 +236,7 @@ class VisionModelRegistry:
     def unload(self) -> None:
         self._session = None
         self._model_path = None
+        self._detector_overrides = {}
         logger.info("trained_model_unloaded")
 
     def refresh(self) -> Dict[str, object]:
@@ -269,6 +270,19 @@ class VisionModelRegistry:
                 detail="heuristic fallback expected",
             )
             return None
+        # Phase 44: a session loaded from a DIFFERENT path than the
+        # current VISION_MODEL_PATH is stale — the operator replaced
+        # the model file / env, and get_detector kept serving the old
+        # session (and old model_path) forever. Reload on mismatch.
+        current_path = self.resolve_model_path()
+        if (self._session is not None and current_path is not None
+                and self._model_path is not None
+                and Path(self._model_path).resolve() != current_path.resolve()):
+            logger.warning(
+                "trained_model_path_changed",
+                detail="VISION_MODEL_PATH changed; reloading session",
+            )
+            self.unload()
         if self._session is None:
             if not self.load_model():
                 return None

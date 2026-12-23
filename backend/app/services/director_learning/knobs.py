@@ -32,7 +32,6 @@ convention (W5 attacks exactly this).
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 

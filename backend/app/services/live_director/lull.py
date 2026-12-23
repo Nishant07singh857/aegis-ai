@@ -39,7 +39,7 @@ to a slot.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 #: Phases in which the lull loop may run (PhaseTracker vocabulary).
 LULL_PHASES = ("loot", "early")

@@ -366,11 +366,16 @@ class KillFeedDetector(BaseDetector):
             return None
         h, w = frame.shape[:2]
         x1r, y1r, x2r, y2r = self.config["kill_feed_region"]
-        x1, y1 = int(w * x1r), int(h * y1r)
-        x2, y2 = int(w * x2r), int(h * y2r)
+        # Phase 44: clamp BOTH ends into the frame. Clamping only the
+        # start let an all-negative region slice frame[:, 0:-10] —
+        # nearly the whole frame OCR'd as the "killfeed band".
+        x1 = min(max(0, int(w * x1r)), w)
+        y1 = min(max(0, int(h * y1r)), h)
+        x2 = min(max(0, int(w * x2r)), w)
+        y2 = min(max(0, int(h * y2r)), h)
         if x2 <= x1 or y2 <= y1:
             return None
-        return frame[max(0, y1):y2, max(0, x1):x2]
+        return frame[y1:y2, x1:x2]
 
     @staticmethod
     def _has_text_row(gray: np.ndarray) -> bool:
@@ -939,27 +944,41 @@ class KillFeedDetector(BaseDetector):
     # Dedup
     # ------------------------------------------------------------------
 
-    def _remember(self, entry: KillFeedEntry, now: float) -> bool:
+    def _remember(
+        self, entry: KillFeedEntry, now: float, match_id=None
+    ) -> bool:
         """
         Return True if this entry is NEW (not seen within TTL) and record it.
         Purges expired/beyond-cap keys so the table stays bounded.
+
+        Phase 44 fixes:
+          * dedup is scoped by match_id — the same killer/victim/type
+            in the NEXT match (detector reused, < TTL later) was
+            suppressed as a duplicate of the previous match's kill.
+          * the duplicate check runs BEFORE cap eviction — at cap, a
+            repeat of the oldest entry evicted itself and re-emitted
+            inside its TTL.
+          * dedup_max_keys <= 0 no longer crashes (min() of empty)
+            or loops; it means "no cap" is wrong too — clamp to >= 1.
         """
         ttl = float(self.config["dedup_ttl_sec"])
-        max_keys = int(self.config["dedup_max_keys"])
+        max_keys = max(1, int(self.config["dedup_max_keys"]))
         key = entry.dedup_key()
+        if match_id:
+            key = f"{match_id}|{key}"
 
         # Purge expired keys opportunistically.
         expired = [k for k, t in self._seen.items() if now - t > ttl]
         for k in expired:
             del self._seen[k]
-        # Hard cap (oldest first).
-        while len(self._seen) >= max_keys:
-            oldest = min(self._seen, key=lambda k: self._seen[k])
-            del self._seen[oldest]
 
         first_seen = self._seen.get(key)
         if first_seen is not None and now - first_seen <= ttl:
             return False
+        # Hard cap (oldest first), only when actually inserting.
+        while len(self._seen) >= max_keys:
+            oldest = min(self._seen, key=lambda k: self._seen[k])
+            del self._seen[oldest]
         self._seen[key] = now
         return True
 
@@ -1030,7 +1049,7 @@ class KillFeedDetector(BaseDetector):
         for entry in entries:
             if entry is None or not entry.is_valid:
                 continue
-            if not self._remember(entry, now):
+            if not self._remember(entry, now, match_id):
                 continue  # already emitted within TTL
             events.append(self._entry_to_event(entry, match_id, now))
         return events
@@ -1147,7 +1166,7 @@ class KillFeedDetector(BaseDetector):
                 continue
             if conf < float(self.config["min_word_confidence"]):
                 continue  # unclear OCR -> do not guess, skip
-            if not self._remember(entry, now):
+            if not self._remember(entry, now, match_id):
                 continue  # already emitted within TTL
             events.append(self._entry_to_event(entry, match_id, now))
         return events
@@ -1177,3 +1196,14 @@ class KillFeedDetector(BaseDetector):
     def clear_dedup(self) -> None:
         """Forget all seen entries (e.g. between matches)."""
         self._seen.clear()
+
+    def reset(self) -> None:
+        """Phase 44: BaseDetector.reset() left dedup + band caches
+        alive, so a reset/reused detector suppressed the next match's
+        identical kill and served stale band parses. Clear them."""
+        super().reset()
+        self._seen.clear()
+        self._band_cache_key = None
+        self._band_cache_entries = []
+        self._band_negative_key = None
+        self._band_negative_at = 0.0

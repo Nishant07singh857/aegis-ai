@@ -55,6 +55,7 @@ import structlog
 
 from .shadow import ShadowReconciler, classify_write
 from ...db.error_scrub import scrub_db_error_text
+from ..journal_scheduling import JournalSchedulingMixin
 
 logger = structlog.get_logger("aegis.director_learning.journal")
 
@@ -142,7 +143,7 @@ def _default_session_factory():
 # ── the journal ──────────────────────────────────────────────────
 
 
-class DecisionJournal:
+class DecisionJournal(JournalSchedulingMixin):
     """Persisting decision/fate writer + shadow reconciliation driver.
 
     ``session_factory`` is injectable for tests (any zero-arg callable
@@ -471,29 +472,6 @@ class DecisionJournal:
         except Exception as exc:
             self.stats["divergences_dropped"] += 1
             logger.warning("journal_divergence_drop", error=scrub_db_error_text(exc)[:200])
-
-    # ── scheduling / lifecycle ───────────────────────────────────
-
-    def _schedule(self, coro_factory: Callable[[], Any]) -> None:
-        """Schedule an async persist; stash it if no loop is running."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            self._pending.append(coro_factory)
-            return
-        task = loop.create_task(coro_factory())
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    async def drain(self) -> None:
-        """Flush stashed persists and await all in-flight ones (tests)."""
-        pending, self._pending = self._pending, []
-        for factory in pending:
-            task = asyncio.ensure_future(factory())
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     async def _run(self) -> None:
         while self._running:

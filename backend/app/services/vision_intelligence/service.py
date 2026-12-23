@@ -41,6 +41,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 import structlog
 
 from app.core.event_bus import EventBus, EventPriority, EventRecord
+from app.env_utils import env_positive_float as _env_float
 
 from .anti_cheat import VisionAntiCheatAnalyzer
 from .attribution import SlotResolver, TeamAttribution, extract_slot_number
@@ -151,15 +152,6 @@ def _env_int(name: str) -> Optional[int]:
     return value if 1 <= value <= 16 else None
 
 
-def _env_float(name: str) -> Optional[float]:
-    raw = os.getenv(name, "").strip()
-    if not raw:
-        return None
-    try:
-        value = float(raw)
-    except ValueError:
-        return None
-    return value if value > 0 else None
 
 
 @dataclass

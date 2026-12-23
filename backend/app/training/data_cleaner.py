@@ -1,3 +1,8 @@
+"""DORMANT (Phase 44 sweep): nothing in the running app, tests or
+scripts imports this module. Kept as a standalone training utility;
+do not treat it as part of the live path.
+"""
+
 import os
 import cv2
 import glob

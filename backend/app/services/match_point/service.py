@@ -57,7 +57,6 @@ from .smash_rule import (
     InvalidSmashConfigError,
     SmashRuleConfig,
     SmashRuleEngine,
-    SmashRuleTransitionError,
 )
 
 logger = structlog.get_logger("aegis.match_point")
@@ -68,15 +67,6 @@ WS_MESSAGE_TYPE = "matchpoint.state"
 #: WS message type pushed to /ws/live on smash-rule transitions.
 SMASH_WS_MESSAGE_TYPE = "smashrule.state"
 
-
-def _smash_env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
 
 MODES: tuple[str, ...] = ("points_threshold", "final_day_chicken")
 
@@ -100,6 +90,9 @@ def _env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError:
         return default
+
+# Smash-rule knobs parse identically (was a copy-pasted twin).
+_smash_env_int = _env_int
 
 
 def _env_str(name: str, default: str) -> str:

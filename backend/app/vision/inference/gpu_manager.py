@@ -66,7 +66,6 @@ class GPUDevice:
             return (self.used_memory_mb / self.total_memory_mb) * 100
         return 0.0
     
-    @property
     def can_allocate(self, size_mb: float) -> bool:
         """Check if can allocate more memory"""
         return self.free_memory_mb >= size_mb * 1.1  # 10% buffer

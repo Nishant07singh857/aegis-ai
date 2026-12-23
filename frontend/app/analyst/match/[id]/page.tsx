@@ -32,9 +32,7 @@ import { AnalystEmptyState } from "../../components/EmptyState";
 import { MapSchematic } from "../../components/MapSchematic";
 import type {
   SchematicRotationTeam,
-  SchematicFight,
   SchematicZone,
-  SchematicDrop,
   SchematicTrajectory,
 } from "../../components/MapSchematic";
 import {

@@ -25,7 +25,7 @@ from app.vision.capture.frame_grabber import (
     SourceState,
     StreamConfig,
 )
-from app.vision.capture.pipeline import DetectorOutcome, FramePipeline
+from app.vision.capture.pipeline import FramePipeline
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
