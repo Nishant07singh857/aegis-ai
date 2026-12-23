@@ -155,7 +155,7 @@ class StreamService:
                 "youtube": key_present(destinations.YOUTUBE_KEY_ENV),
                 "twitch": key_present(destinations.TWITCH_KEY_ENV),
                 "facebook": key_present(destinations.FACEBOOK_KEY_ENV),
-                "custom": bool(self._custom_rtmp_url),
+                "custom": bool(self._custom_rtmp_url) and key_present(destinations.CUSTOM_KEY_ENV),
             },
             "resolution": self.config.resolution,
             "fps": self.config.fps,
@@ -334,7 +334,9 @@ class StreamService:
         bilingual (dual_track). Otherwise None — single-track path stays.
         """
         try:
-
+            from app.audio.mixer import get_audio_mixer
+            if get_audio_mixer().master_mute:
+                return None  # master mute drops dual-track audio too
             from app.audio.commentary_feed import get_commentary_feed
             from app.audio.commentary_modes import get_commentary_mode_service
 
@@ -354,7 +356,7 @@ class StreamService:
                 "recording_path": str(recording),
             }
         except Exception as exc:
-            logger.warning("dual-track input resolution failed: %s", exc)
+            logger.warning("dual-track input resolution failed: %s", scrub_db_error_text(exc))
             return None
 
     def _launch_pipeline(self, resolved: List[Tuple[str, str]]) -> None:
@@ -472,6 +474,9 @@ class StreamService:
             except Exception as exc:  # noqa: BLE001
                 self._state = StreamState.FAILED
                 self._last_error = f"Stream restart failed: {scrub_db_error_text(exc)}"
+                # Reap any partially relaunched Xvfb/Chromium/FFmpeg —
+                # previously they leaked running under FAILED state.
+                self._cleanup_processes()
                 logger.error("Stream FAILED on restart: %s", self._last_error)
 
     # ------------------------------------------------------------------ #
@@ -505,7 +510,9 @@ class StreamService:
     @staticmethod
     def _escape_tee_url(url: str) -> str:
         """Escape ``:`` and ``|`` for FFmpeg's tee-muxer option syntax."""
-        return url.replace("\\", "\\\\").replace(":", "\\:").replace("|", "\\|")
+        return (url.replace("\\", "\\\\").replace(":", "\\:")
+                .replace("|", "\\|").replace("[", "\\[")
+                .replace("]", "\\]").replace("'", "\\'"))
 
     @classmethod
     def build_ffmpeg_command(
@@ -561,6 +568,10 @@ class StreamService:
             for idx, spec in enumerate(audio_inputs, start=1):
                 kind = spec.get("kind", "commentary")
                 vol = game_volume if kind == "game" else 1.0
+                # NaN/inf/negative gain produces an invalid filtergraph.
+                if vol != vol or vol in (float("inf"), float("-inf")):
+                    vol = 1.0
+                vol = max(0.0, min(2.0, vol))
                 label = f"a{idx}"
                 mix_labels.append((f"[{idx}:a]", label, vol))
             if len(mix_labels) == 1:

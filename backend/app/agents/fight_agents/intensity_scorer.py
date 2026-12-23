@@ -3,6 +3,11 @@
 AEGIS AI - Fight Intensity Scorer
 Scores fight importance for broadcast priority.
 Considers multiple factors to rank fights for the observer director.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -156,26 +161,28 @@ class IntensityScorer(BaseAgent):
         if damage_window_seconds > 0:
             dps = total_damage / damage_window_seconds
             damage_score = min(40, dps * 0.5)  # Cap at 40
-            score += damage_score * self.weights["damage_rate"] * 100
+            score += damage_score * self.weights["damage_rate"]
         
         # Kill/knock rate
         if duration_seconds > 0:
             kill_rate = (total_kills * 2 + total_knocks) / duration_seconds * 60  # Per minute
             kill_score = min(40, kill_rate * 10)
-            score += kill_score * self.weights["kill_rate"] * 100
+            score += kill_score * self.weights["kill_rate"]
         
         # Player density
         player_score = min(30, players_involved * 7.5)
-        score += player_score * self.weights["player_density"] * 100
+        score += player_score * self.weights["player_density"]
         
         # Utility density
         if duration_seconds > 0:
             utility_rate = utility_used / max(1, duration_seconds) * 60
             utility_score = min(20, utility_rate * 10)
-            score += utility_score * self.weights["utility_density"] * 100
+            score += utility_score * self.weights["utility_density"]
         
-        return min(100, score)
-    
+        # Weighted caps sum to 18, not 100 (the old *100 saturated
+        # every modest fight at 100). Normalise to a true 0-100.
+        return max(0.0, min(100, score / 18.0 * 100))
+
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # ENTERTAINMENT SCORING
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -197,26 +204,26 @@ class IntensityScorer(BaseAgent):
         # Clutch situations are most entertaining
         if is_clutch:
             clutch_score = min(50, (1 - clutch_odds) * 100)  # Lower odds = more exciting
-            score += clutch_score * self.weights["clutch_bonus"] * 100
+            score += clutch_score * self.weights["clutch_bonus"]
         
         # Multi-team fights
         if is_multi_team and team_count >= 3:
             multi_score = min(30, (team_count - 2) * 15)
-            score += multi_score * self.weights["multi_team_bonus"] * 100
+            score += multi_score * self.weights["multi_team_bonus"]
         
         # Close fights (even HP)
         if is_close_fight:
             closeness = 1 - abs(hp_differential - 0.5) * 2  # 0.5 = even, most exciting
             close_score = closeness * 30
-            score += close_score * self.weights["close_fight_bonus"] * 100
+            score += close_score * self.weights["close_fight_bonus"]
         
         # Comeback potential
         if is_comeback:
             comeback_score = comeback_magnitude * 40
-            score += comeback_score * self.weights["comeback_bonus"] * 100
+            score += comeback_score * self.weights["comeback_bonus"]
         
-        return min(100, score)
-    
+        return max(0.0, min(100, score / 28.5 * 100))
+
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # NARRATIVE SCORING
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -238,17 +245,17 @@ class IntensityScorer(BaseAgent):
         # Rivalry matches
         if is_rivalry:
             rivalry_score = 20 + rivalry_intensity * 30
-            score += rivalry_score * self.weights["rivalry_bonus"] * 100
+            score += rivalry_score * self.weights["rivalry_bonus"]
         
         # Underdog story
         if is_underdog:
             underdog_score = 10 + underdog_rating * 25
-            score += underdog_score * self.weights["underdog_bonus"] * 100
+            score += underdog_score * self.weights["underdog_bonus"]
         
         # Star player involved
         if has_star_player:
             star_score = 5 + star_player_fame * 20
-            score += star_score * self.weights["star_player_bonus"] * 100
+            score += star_score * self.weights["star_player_bonus"]
         
         # Rematch bonus
         if is_rematch:
@@ -258,8 +265,8 @@ class IntensityScorer(BaseAgent):
         if is_elimination_match:
             score += 25
         
-        return min(100, score)
-    
+        return max(0.0, min(100, score / 56.0 * 100))
+
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # STRATEGIC SCORING
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -278,7 +285,7 @@ class IntensityScorer(BaseAgent):
         
         # Zone phase importance (later = more important)
         zone_score = min(30, zone_phase * 4)
-        score += zone_score * self.weights["zone_importance"] * 100
+        score += zone_score * self.weights["zone_importance"]
         
         # Final circle
         if is_final_circle:
@@ -286,11 +293,11 @@ class IntensityScorer(BaseAgent):
         
         # Placement impact (how much this fight affects final standings)
         impact_score = placement_impact * 30
-        score += impact_score * self.weights["placement_impact"] * 100
+        score += impact_score * self.weights["placement_impact"]
         
         # Point impact
         point_score = point_impact * 20
-        score += point_score * self.weights["momentum_impact"] * 100
+        score += point_score * self.weights["momentum_impact"]
         
         # High kill team involved
         if is_high_kill_team:
@@ -304,8 +311,8 @@ class IntensityScorer(BaseAgent):
         elif teams_alive <= 15:
             score += 5
         
-        return min(100, score)
-    
+        return max(0.0, min(100, score / 72.0 * 100))
+
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # COMPLETE SCORING
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -473,13 +480,15 @@ class IntensityScorer(BaseAgent):
         score.narrative_score = max(0, score.narrative_score - decay * 0.1)
         score.strategic_score = max(0, score.strategic_score - decay * 0.15)
         
-        # Recalculate
+        # Recalculate; stamp scored_at so a second call does not
+        # re-apply the full age decay again (double decay).
+        score.scored_at = time.time()
         score.get_final_score()
         score.get_priority()
     
     def get_score_trend(self, fight_id: str) -> List[float]:
         """Get score trend for a fight"""
-        return self.score_history.get(fight_id, [])
+        return list(self.score_history.get(fight_id, []))
     
     def reset(self) -> None:
         """Reset scorer"""

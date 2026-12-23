@@ -365,11 +365,13 @@ class TestL7PlaceholderDebt:
         assert not (REPO_ROOT / ".github/workflows/CODEOWNERS").exists()
 
     def test_one_liner_census_matches_the_accepted_debt(self):
-        """82 exactly-1-line files (Phase 36 recount, 2026-11-01) is
-        ACCEPTED debt — not deleted in this phase. The census below
-        re-measures it so a future change to the count is visible
-        instead of silently drifting. Tolerance ±8 covers other
-        workers' in-flight files; the .py rule is exact."""
+        """64 exactly-1-line files (Phase 45 recount, 2026-12-23;
+        82 at the Phase 36 recount, 81 at HEAD `4ca5909` — Phase 45
+        expanded 17 infra/scripts one-liners, so the debt shrank)
+        is ACCEPTED debt — not deleted in this phase. The census
+        below re-measures it so a future change to the count is
+        visible instead of silently drifting. Tolerance ±8 covers
+        other workers' in-flight files; the .py rule is exact."""
         tracked = self._git("ls-files", "-z").split("\0")
         one_liners = []
         for path in tracked:
@@ -388,8 +390,8 @@ class TestL7PlaceholderDebt:
                 )
             if nlines == 1:
                 one_liners.append(path)
-        assert 74 <= len(one_liners) <= 90, (
-            f"one-liner census moved: {len(one_liners)} (was 82) — "
+        assert 56 <= len(one_liners) <= 72, (
+            f"one-liner census moved: {len(one_liners)} (was 64) — "
             "re-measure and update the accepted-debt record"
         )
         # Every 1-line .py file is a package-marker __init__.py —
@@ -570,7 +572,7 @@ class TestL10DocsReissue:
         )
         assert f"{docs_count} top-level tracked" in inventory
         # Headline LOC / endpoints / tests (Phase 40 QA D-4;
-        # constants re-measured Phase 44 freeze, 2026-12-23). Any
+        # constants re-measured Phase 45 freeze, 2026-12-23). Any
         # backend/app edit, new route, or new test function breaks
         # these pins until PROJECT_INVENTORY.md and the constants
         # here are updated in the same commit — that is the point.
@@ -587,8 +589,8 @@ class TestL10DocsReissue:
         # `git archive HEAD`: HEAD-based counting passes pre-commit
         # and breaks when the commit lands (the Phase 37 trap).
         loc = sum(p.read_bytes().count(b"\n") for p in tracked_py)
-        assert loc == 131943
-        assert "131,943" in inventory
+        assert loc == 133387
+        assert "133,387" in inventory
         # Endpoints — AST count, not grep: grep also matches the
         # `@app.get("/items")` example inside the get_db() docstring
         # in backend/app/db/base.py, a false positive. Caveat: a
@@ -624,7 +626,7 @@ class TestL10DocsReissue:
         # to reality; a true check belongs in a CI/collect step.
         # Remeasure with, from backend/: pytest --collect-only -q
         # -o addopts='' --ignore=tests/unit/test_dossier_pdf.py
-        assert "3292 collected" in inventory
+        assert "3516 collected" in inventory
         # Feed event types.
         assert len(FeedEventType) == 17
         assert "| Feed event types (NormalizedEvent) | 17 |" in inventory

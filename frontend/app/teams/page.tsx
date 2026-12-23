@@ -33,6 +33,7 @@ interface ApiErrorLike {
 function apiErrorMessage(e: unknown): string {
   const err = e as ApiErrorLike;
   const body = err?.body;
+  if (typeof body === "string" && body) return body;
   if (body && typeof body === "object") {
     const msg = (body as { message?: unknown; detail?: unknown }).message;
     if (typeof msg === "string" && msg) return msg;
@@ -60,13 +61,14 @@ function SourceBadge({ source }: { source: "db" | "demo" }) {
 }
 
 function TeamsPageInner() {
-  const { token, isAuthed } = useAuth();
+  const { token, role } = useAuth();
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Team | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRetry, setDetailRetry] = useState(0);
   const [name, setName] = useState("");
   const [tag, setTag] = useState("");
   const [formBusy, setFormBusy] = useState(false);
@@ -76,7 +78,7 @@ function TeamsPageInner() {
   const loadTeams = useCallback(async () => {
     setListError(null);
     try {
-      const res = await apiFetch<{ data: Team[] }>("/api/v1/teams", { token: token ?? undefined });
+      const res = await apiFetch<{ data: Team[] }>("/api/v1/teams?limit=500", { token: token ?? undefined });
       setTeams(res.data ?? []);
     } catch (e) {
       setTeams(null);
@@ -102,7 +104,7 @@ function TeamsPageInner() {
       .then((res) => setDetail(res.data))
       .catch((e: unknown) => setDetailError(apiErrorMessage(e)))
       .finally(() => setDetailLoading(false));
-  }, [selectedId, token]);
+  }, [selectedId, token, detailRetry]);
 
   async function handleAddTeam(ev: FormEvent) {
     ev.preventDefault();
@@ -151,7 +153,7 @@ function TeamsPageInner() {
               </button>
             </div>
             {detailLoading && <Loading label="Loading team…" />}
-            {!detailLoading && detailError && <ErrorState message={detailError} onRetry={() => setSelectedId(selectedId)} />}
+            {!detailLoading && detailError && <ErrorState message={detailError} onRetry={() => setDetailRetry((n) => n + 1)} />}
             {!detailLoading && !detailError && detail && (
               <div className="flex flex-col gap-6 md:flex-row">
                 <div
@@ -205,7 +207,7 @@ function TeamsPageInner() {
           </Card>
         )}
 
-        {isAuthed && (
+        {role === "admin" && (
           <Card title="Add team">
             <form onSubmit={handleAddTeam} className="flex flex-col gap-3 md:flex-row md:items-end">
               <div className="flex-1">

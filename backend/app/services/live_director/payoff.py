@@ -379,7 +379,12 @@ class WinnerPreference:
             now_f = float(now)
         except (TypeError, ValueError):
             return False
-        return now_f <= self.created_at + self.ttl_s
+        return (
+            math.isfinite(now_f)
+            and math.isfinite(self.created_at)
+            and math.isfinite(self.ttl_s)
+            and self.created_at <= now_f <= self.created_at + self.ttl_s
+        )
 
     def applies_to(self, team_id: Any, now: float) -> bool:
         """True when this preference names ``team_id`` and is active."""

@@ -11,7 +11,7 @@ spotter backup).
 ## Status — honest, not "complete"
 
 The code base is large and the backend test suite is green
-(Phase 40: 2688 passed / 0 failed; counts in
+(Phase 44: 3288 passed / 0 failed / 17 skipped; counts in
 `docs/PROJECT_INVENTORY.md`), and the killfeed entry model
 (RF-DETR, single class `killfeed_entry`) is integrated behind
 `VISION_MODEL_PATH` (see `docs/VISION_MODEL.md`). It is **not yet
@@ -49,9 +49,14 @@ Frontend:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev   # http://localhost:3000
 ```
+
+Or the whole dev stack (postgres, redis, backend, frontend) via
+`make up` — that needs `backend/.env.development` to exist (copy
+`backend/.env.example` and fill it in) and Docker; see
+`infrastructure/docker/docker-compose.dev.yml`.
 
 ## Honesty defaults you will hit immediately
 

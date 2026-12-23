@@ -76,12 +76,16 @@ class CeremonyService:
         self, callback: Callable[[Dict[str, Any]], Awaitable[None]]
     ) -> None:
         """Register an async ``callback(message)`` invoked on step changes."""
-        self._listeners.append(callback)
+        if callback not in self._listeners:
+            self._listeners.append(callback)
 
     async def _notify(self, state: Dict[str, Any]) -> None:
         message = {"type": WS_MESSAGE_TYPE, "data": state}
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception:  # a broken WS listener must not break the ceremony
+                logger.warning("ceremony_listener_failed", exc_info=True)
 
     # ── reads ────────────────────────────────────────────────────
 

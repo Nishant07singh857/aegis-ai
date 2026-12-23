@@ -3,6 +3,11 @@
 AEGIS AI - Replay Director
 Manages replay sequences, selects best angles,
 controls slow-motion timing, and creates professional replays.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -161,7 +166,7 @@ class ReplayDirector(BaseAgent):
         """Create a professional replay sequence from a clip"""
         
         sequence = ReplaySequence(
-            sequence_id=f"replay_{int(time.time())}_{clip_data.get('clip_id', 'unknown')[:8]}",
+            sequence_id=f"replay_{int(time.time()*1000)}_{str(clip_data.get('clip_id', 'unknown'))[:8]}_{__import__('uuid').uuid4().hex[:8]}",
             source_clip_id=clip_data.get("clip_id", ""),
             title=clip_data.get("title", "Replay"),
             watermark_text=clip_data.get("primary_player", clip_data.get("primary_team", "")),
@@ -174,10 +179,13 @@ class ReplayDirector(BaseAgent):
             ReplayAngle.OVERHEAD,
         ])
         
-        # Filter to available angles
+        # Filter to available angles. No available angle means NO
+        # shots and is_ready=False — never fabricate PLAYER_POV.
         usable_angles = [a for a in preferred_angles if a in available_angles]
         if not usable_angles:
-            usable_angles = [ReplayAngle.PLAYER_POV]
+            sequence.is_ready = False
+            self.sequences[sequence.sequence_id] = sequence
+            return sequence
         
         # Create shots
         total_duration_ms = 0.0
@@ -188,7 +196,7 @@ class ReplayDirector(BaseAgent):
             intro_shot = ReplayShot(
                 shot_id=f"{sequence.sequence_id}_intro",
                 angle=ReplayAngle.DRONE_SHOT if ReplayAngle.DRONE_SHOT in available_angles else usable_angles[0],
-                start_offset_ms=-sequence.intro_duration_ms,
+                start_offset_ms=0.0,
                 duration_ms=sequence.intro_duration_ms,
                 speed=SpeedPreset.NORMAL,
                 description="Intro",
@@ -197,23 +205,29 @@ class ReplayDirector(BaseAgent):
             sequence.shots.append(intro_shot)
             total_duration_ms += sequence.intro_duration_ms
         
-        # Main action shots
-        shots_per_angle = clip_duration_ms / len(usable_angles)
-        
-        for i, angle in enumerate(usable_angles[:3]):  # Max 3 angles
-            # Determine speed
-            if i == 0:  # First angle: slow-mo for impact
+        # Main action shots (max 3 angles; slice the clip by the
+        # number actually shown, not all usable angles)
+        shown_angles = usable_angles[:3]
+        shots_per_angle = clip_duration_ms / len(shown_angles)
+        cursor_ms = total_duration_ms  # after intro
+
+        for i, angle in enumerate(shown_angles):
+            if i == 0:
                 speed = SpeedPreset.SLOW
-            elif i == len(usable_angles) - 1:  # Last angle: speed ramp
+            elif i == len(shown_angles) - 1 and len(shown_angles) > 1:
                 speed = SpeedPreset.SPEED_RAMP
             else:
                 speed = SpeedPreset.NORMAL
-            
+
+            # duration_ms is on-air duration (source slice x speed
+            # multiplier); offsets are cumulative on-air time so
+            # shots neither overlap nor gap.
+            on_air_ms = shots_per_angle * self.speed_multipliers[speed]
             shot = ReplayShot(
                 shot_id=f"{sequence.sequence_id}_action_{i}",
                 angle=angle,
-                start_offset_ms=i * shots_per_angle,
-                duration_ms=shots_per_angle,
+                start_offset_ms=cursor_ms,
+                duration_ms=on_air_ms,
                 speed=speed,
                 target_player=clip_data.get("primary_player", ""),
                 target_team=clip_data.get("primary_team", ""),
@@ -221,14 +235,15 @@ class ReplayDirector(BaseAgent):
                 transition="cut",
             )
             sequence.shots.append(shot)
-            total_duration_ms += shots_per_angle * self.speed_multipliers[speed]
+            cursor_ms += on_air_ms
+            total_duration_ms += on_air_ms
         
         # Outro shot
         if sequence.has_outro:
             outro_shot = ReplayShot(
                 shot_id=f"{sequence.sequence_id}_outro",
                 angle=ReplayAngle.OVERHEAD if ReplayAngle.OVERHEAD in available_angles else usable_angles[-1],
-                start_offset_ms=clip_duration_ms,
+                start_offset_ms=total_duration_ms,
                 duration_ms=sequence.outro_duration_ms,
                 speed=SpeedPreset.NORMAL,
                 description="Outro",
@@ -310,9 +325,9 @@ class ReplayDirector(BaseAgent):
     def advance_shot(self) -> bool:
         """Advance to next shot in active replay"""
         
-        if not self.active_sequence:
+        if not self.active_sequence or not self.active_sequence.is_playing:
             return False
-        
+
         sequence = self.active_sequence
         sequence.current_shot_index += 1
         

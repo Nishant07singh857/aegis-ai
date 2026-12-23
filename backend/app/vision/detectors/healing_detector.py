@@ -234,30 +234,22 @@ class HealingDetector(BaseDetector):
         return events
     
     def _identify_heal_type(self, color: np.ndarray) -> str:
-        """Identify heal type from bar color"""
-        
+        """Identify heal type from bar color (BGR pixel)."""
         b, g, r = int(color[0]), int(color[1]), int(color[2])
-        
-        # Green = first aid
-        if g > r and g > b and g > 150:
+        if r > 200 and g > 200 and b > 200:
+            return "bandage"
+        elif g > r and g > b and g > 150:
             return "first_aid"
-        # Yellow/Orange = boost
+        elif r > 200 and g > 200 and b < 100:
+            return "energy_drink"  # before painkiller: it is a subset
         elif r > 150 and g > 150 and b < 100:
             return "painkiller"
-        # Yellow = energy drink
-        elif r > 200 and g > 200 and b < 100:
-            return "energy_drink"
-        # Blue = medkit
+        elif r > 200 and 80 < g <= 200 and b < 100:
+            return "adrenaline"
         elif b > r and b > g and b > 150:
             return "medkit"
-        # White = bandage
-        elif r > 200 and g > 200 and b > 200:
-            return "bandage"
-
-        # No colour rule matched: say so honestly instead of the old
-        # invented "first_aid" fallback (H20).
         return "unknown"
-    
+
     def _update_active_heals(self, detected: List[HealingInfo]) -> None:
         """Update active healing tracking"""
         

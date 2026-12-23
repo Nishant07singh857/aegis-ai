@@ -3,6 +3,11 @@
 AEGIS AI - Emotion Engine
 Modulates emotional tone of commentary based on match context.
 Creates natural emotional arcs that follow the game's intensity.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -187,6 +192,7 @@ class EmotionEngine(BaseAgent):
             Current emotional state
         """
         
+        dt = max(0.0, dt)  # negative dt would run smoothing/decay backwards
         # Update match context
         self.profile.match_phase = match_context.get("phase", "early")
         self.profile.teams_alive = match_context.get("teams_alive", 16)
@@ -221,11 +227,34 @@ class EmotionEngine(BaseAgent):
         if new_state != self.profile.state:
             if new_state in self.transitions.get(self.profile.state, []):
                 self._transition_to(new_state)
+            else:
+                # Step toward the target via an allowed intermediate
+                # instead of trapping forever (CALM could never reach
+                # HYPED/DRAMATIC directly, so it stayed CALM at max
+                # energy). One step per update; next tick continues.
+                step = {
+                    EmotionalState.HYPED: EmotionalState.EXCITED,
+                    EmotionalState.DRAMATIC: EmotionalState.TENSE,
+                    EmotionalState.CELEBRATORY: EmotionalState.EXCITED,
+                    EmotionalState.SHOCKED: EmotionalState.EXCITED,
+                    EmotionalState.SOMBER: EmotionalState.ANALYTICAL,
+                    EmotionalState.ANALYTICAL: EmotionalState.INTERESTED,
+                }.get(new_state)
+                allowed = self.transitions.get(self.profile.state, [])
+                if step is not None and step in allowed:
+                    self._transition_to(step)
+                elif allowed:
+                    # e.g. CALM -> TENSE is allowed directly; DRAMATIC
+                    # target from CALM steps to TENSE above. Any other
+                    # unreachable target steps to INTERESTED if allowed.
+                    if EmotionalState.INTERESTED in allowed:
+                        self._transition_to(EmotionalState.INTERESTED)
         
         # Natural decay (gradually calm down)
         self.profile.energy_level = max(0, self.profile.energy_level - 
                                        self.profile.calm_down_rate * dt * 0.3)
         
+        self.profile.excitement_level = self.profile.energy_level
         # Update intensity
         self.profile.intensity = self._calculate_intensity()
         
@@ -302,7 +331,7 @@ class EmotionEngine(BaseAgent):
             event_type = event.get("type", "")
             energy += event_energy_map.get(event_type, 5)
         
-        return min(100, energy)
+        return max(0.0, min(100, energy))
     
     def _calculate_target_tension(
         self,
@@ -343,7 +372,7 @@ class EmotionEngine(BaseAgent):
             event_type = event.get("type", "")
             tension += event_tension_map.get(event_type, 0)
         
-        return min(100, tension)
+        return max(0.0, min(100, tension))
     
     def _determine_state(self, energy: float, tension: float) -> EmotionalState:
         """Determine emotional state from energy and tension levels"""

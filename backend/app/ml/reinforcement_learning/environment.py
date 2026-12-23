@@ -155,6 +155,11 @@ class BroadcastEnvironment(gym.Env):
         """
         
         super().reset(seed=seed)
+        if seed is not None:
+            # Actually honour the seed (simulation uses module random).
+            random.seed(seed)
+            self.rng = np.random.default_rng(seed)
+        self._previous_feed = ""
         
         # Initialize game state
         self.state = self._generate_initial_state()
@@ -183,15 +188,22 @@ class BroadcastEnvironment(gym.Env):
         """
         
         self.current_step += 1
-        
+
+        # Capture pre-action broadcast state: _execute_action resets
+        # scene_duration to 0, so rewarding afterwards made every switch
+        # look like a rapid switch and variety/transition always 0.
+        prev_feed = self.state.current_feed
+        prev_scene_duration = self.state.scene_duration
+
         # Execute action
         self._execute_action(action)
-        
+
         # Update game state
         self._update_game_state()
-        
+
         # Calculate reward
-        reward = self._calculate_reward(action)
+        reward = self._calculate_reward(action, prev_feed, prev_scene_duration)
+        self._previous_feed = prev_feed
         self.total_reward += reward
         
         # Build observation
@@ -471,7 +483,8 @@ class BroadcastEnvironment(gym.Env):
     # REWARD CALCULATION
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     
-    def _calculate_reward(self, action: int) -> float:
+    def _calculate_reward(self, action: int, previous_feed: str = "",
+                          scene_duration: Optional[float] = None) -> float:
         """Calculate reward for the current action"""
         
         from .reward_function import RewardFunction
@@ -482,8 +495,9 @@ class BroadcastEnvironment(gym.Env):
         return reward_fn.calculate_reward(
             action=action,
             game_state=self.state,
-            scene_duration=self.state.scene_duration,
-            previous_feed=getattr(self, '_previous_feed', ""),
+            scene_duration=(self.state.scene_duration
+                            if scene_duration is None else scene_duration),
+            previous_feed=previous_feed,
         )
     
     def get_stats(self) -> Dict[str, Any]:

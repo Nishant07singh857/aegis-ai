@@ -28,6 +28,10 @@ export function useLatestCommentary(api: string): CommentaryLine | null {
 
   useEffect(() => {
     let cancelled = false;
+    // New backend: previous backend's line/timestamp must not block or
+    // masquerade as this one's (timestamps may restart lower).
+    seenTs.current = -1;
+    setLine(null);
     const poll = async () => {
       try {
         const res = await fetch(`${api}/api/v1/commentary/latest`);

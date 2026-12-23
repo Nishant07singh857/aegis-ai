@@ -87,13 +87,32 @@ def estimate_arc(
     end = as_point(explosion)
     if start is None or end is None:
         return None
+    if not all(math.isfinite(v) for v in (*start, *end)):
+        return None
+    try:
+        launch_angle_deg = float(launch_angle_deg)
+    except (TypeError, ValueError):
+        return None
+    if not (0.0 < launch_angle_deg < 90.0):
+        return None
+    if units_per_meter is not None:
+        try:
+            units_per_meter = float(units_per_meter)
+        except (TypeError, ValueError):
+            units_per_meter = None
+        if units_per_meter is not None and not (
+            math.isfinite(units_per_meter) and units_per_meter > 0
+        ):
+            units_per_meter = None
     dx = end[0] - start[0]
     dy = end[1] - start[1]
     distance = math.hypot(dx, dy)
-    if distance <= 0:
+    if distance <= 0 or not math.isfinite(distance):
         return None
-    if samples < 2:
-        samples = 2
+    try:
+        samples = max(2, min(512, int(samples)))
+    except (TypeError, ValueError):
+        return None
 
     theta = math.radians(launch_angle_deg)
     # For a symmetric projectile arc, apex height above the ground track
@@ -135,7 +154,7 @@ def estimate_arc(
     if units_per_meter and units_per_meter > 0:
         range_m = distance / units_per_meter
         sin2 = math.sin(2.0 * theta)
-        if sin2 > 0:
+        if sin2 > 0 and math.isfinite(gravity_mps2) and gravity_mps2 > 0:
             v = math.sqrt(range_m * gravity_mps2 / sin2)
             result["distance"] = round(range_m, 3)
             result["apex_height"] = round(apex / units_per_meter, 3)

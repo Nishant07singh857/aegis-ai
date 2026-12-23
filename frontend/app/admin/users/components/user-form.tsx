@@ -82,7 +82,7 @@ export function CreateUserModal({
       role,
       tournament_id: tournamentId || null,
       team_id: isObserver ? teamId : null,
-      password: password.trim() ? password.trim() : null,
+      password: password.trim() ? password : null,
     });
   };
 

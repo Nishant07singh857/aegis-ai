@@ -289,6 +289,8 @@ class LootDetector(BaseDetector):
             matched = False
             
             for obj_id, existing in list(self.active_objects.items()):
+                if existing.loot_type != new_obj.loot_type:
+                    continue
                 # Check if same object (within 50px)
                 dist = np.sqrt(
                     (new_obj.position_x - existing.position_x)**2 +

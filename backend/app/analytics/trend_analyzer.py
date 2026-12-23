@@ -96,6 +96,8 @@ class TrendAnalyzer:
         """Record a performance data point"""
         
         data_point = {
+            "subject_name": subject_name,
+            "subject_type": subject_type,
             "match_id": match_id,
             "timestamp": time.time(),
             "kills": stats.get("kills", 0),
@@ -167,8 +169,10 @@ class TrendAnalyzer:
         else:
             change_pct = 100 if recent_avg > 0 else 0
         
-        # Determine trend type
-        trend_type = self._determine_trend_type(values, recent_avg, change_pct)
+        # Determine trend type. Placement is lower-is-better, so a
+        # falling average is an improvement, not a slump.
+        effective_change = -change_pct if metric == "placement" else change_pct
+        trend_type = self._determine_trend_type(values, recent_avg, effective_change)
         
         # Get subject info from first data point
         first = history[0] if history else {}
@@ -176,7 +180,8 @@ class TrendAnalyzer:
         trend = Trend(
             trend_id=f"trend_{subject_id}_{metric}_{int(time.time())}",
             trend_type=trend_type,
-            subject_type="player" if "player" in subject_id else "team",
+            subject_type=first.get("subject_type")
+            or ("player" if "player" in subject_id else "team"),
             subject_id=subject_id,
             subject_name=first.get("subject_name", ""),
             metric=metric,
@@ -296,7 +301,7 @@ class TrendAnalyzer:
     
     def get_trends(self, subject_id: str, limit: int = 5) -> List[Dict[str, Any]]:
         """Get trends for a subject"""
-        trends = self.trends.get(subject_id, [])[-limit:]
+        trends = self.trends.get(subject_id, [])[-limit:] if limit > 0 else []
         
         return [
             {

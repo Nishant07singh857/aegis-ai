@@ -16,7 +16,9 @@
 # token in the page URL. Provide FEED_TOKEN directly (minted beforehand
 # by an operator via POST /api/v1/video/feed-token), OR set
 # AEGIS_BACKEND_URL + AEGIS_API_KEY (operator key) and the entrypoint
-# mints one (600s TTL). With neither, the entrypoint FAILS FAST rather
+# mints one (3600s TTL, the API maximum — a longer stream session
+# outlives the token and the feed <img> starts failing; restart the
+# streamer to re-mint). With neither, the entrypoint FAILS FAST rather
 # than silently streaming a NO FEED slate. Overlay-only DIRECTOR_URLs
 # (no /broadcast/output) skip this — they embed no game feed.
 # =============================================================================
@@ -71,7 +73,7 @@ case "${DIRECTOR_URL}" in
       BACKEND_BASE="$(printf '%s' "${AEGIS_BACKEND_URL}" | sed -E 's#/*$##')"
       MINTED="$(curl -fsS --max-time 10 -X POST "${BACKEND_BASE}/api/v1/video/feed-token" \
         -H "X-API-Key: ${AEGIS_API_KEY}" -H 'Content-Type: application/json' \
-        -d '{"ttl_seconds":600}' 2>/dev/null \
+        -d '{"ttl_seconds":3600}' 2>/dev/null \
         | sed -n 's/.*"feed_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)"
       [ -n "${MINTED}" ] || fail \
         "could not mint a feed token from ${BACKEND_BASE} — check AEGIS_BACKEND_URL and AEGIS_API_KEY (operator key)"
@@ -106,7 +108,7 @@ for i in $(seq 1 60); do
     echo "[streamer] frontend is up"
     break
   fi
-  [ "$i" -eq 60 ] && fail "frontend did not answer at ${DIRECTOR_URL} after 60s"
+  [ "$i" -eq 60 ] && fail "frontend did not answer at ${DIRECTOR_URL} after ~120s"
   sleep 2
 done
 

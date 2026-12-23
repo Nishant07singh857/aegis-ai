@@ -357,6 +357,7 @@ class ReplayQueue:
         self.min_score = int(min_score)
         self._entries: Dict[str, ReplayQueueEntry] = {}
         self._subscribed_bus_id: Optional[str] = None
+        self._taking: set = set()  # entry ids with a take in flight
 
     # ── provider reads (never raise out) ───────────────────────
 
@@ -477,10 +478,10 @@ class ReplayQueue:
         entry = ReplayQueueEntry(
             id=str(uuid.uuid4()),
             kind=kind,
-            score=int(score),
+            score=max(0, min(100, int(score))),
             reason=reason,
-            window_start=float(window_start),
-            window_end=float(window_end),
+            window_start=window_start,
+            window_end=window_end,
             player=player,
             team=team,
             opponents=list(opponents or []),
@@ -537,7 +538,7 @@ class ReplayQueue:
         except Exception as exc:
             entry.is_video = False
             entry.render_status = "failed"
-            entry.render_error = f"Renderer raised: {str(exc)[:300]}"
+            entry.render_error = f"Renderer raised: {scrub_db_error_text(exc)[:300]}"
             return
         entry.render_status = record.status
         entry.render_files = dict(record.files)
@@ -694,7 +695,10 @@ class ReplayQueue:
         window_start = payload.get("window_start", payload.get("window_start_ts"))
         window_end = payload.get("window_end", payload.get("window_end_ts"))
         if window_start is None and payload.get("ts") is not None:
-            ts = float(payload["ts"])
+            try:
+                ts = float(payload["ts"])
+            except (TypeError, ValueError):
+                return None
             window_start, window_end = ts - 5.0, ts + 10.0
         # Fallback: the publisher's nested window dict (kept in the
         # payload for context) also satisfies the window requirement.
@@ -725,11 +729,27 @@ class ReplayQueue:
         if score is None:
             logger.info("replay_candidate_dropped_no_score", payload_keys=sorted(payload.keys()))
             return None
+        try:
+            window_start = float(window_start)
+            window_end = float(window_end)
+        except (TypeError, ValueError):
+            return None
+        if not (math.isfinite(window_start) and math.isfinite(window_end)) \
+                or window_end < window_start:
+            return None
         slot = payload.get("slot_number", payload.get("observer_slot"))
+        if isinstance(slot, bool) or (isinstance(slot, float)
+                                       and not slot.is_integer()):
+            return None  # never truncate/bool-coerce into a real slot
+        try:
+            slot = int(slot) if slot is not None else None
+        except (TypeError, ValueError):
+            return None
         # team/opponents: explicit flat fields win; the publisher's
         # teams list is the fallback (first = team, rest = opponents).
         team = payload.get("team")
-        opponents = list(payload.get("opponents") or [])
+        raw_opponents = payload.get("opponents") or []
+        opponents = [raw_opponents] if isinstance(raw_opponents, str) else list(raw_opponents)
         if team is None and isinstance(payload.get("teams"), list) and payload["teams"]:
             team = payload["teams"][0]
             if not opponents:
@@ -738,14 +758,14 @@ class ReplayQueue:
             kind=kind,
             score=score,
             reason=str(payload.get("reason") or f"Director candidate: {kind} (simultaneous fight)"),
-            window_start=float(window_start),
-            window_end=float(window_end),
+            window_start=window_start,
+            window_end=window_end,
             player=payload.get("player"),
             team=team,
             opponents=opponents,
             moment_id=payload.get("moment_id") or payload.get("fight_id"),
             feed_id=payload.get("feed_id"),
-            slot_number=int(slot) if slot is not None else None,
+            slot_number=slot,
             source="replay_candidate",
             verified=payload.get("verified"),
             match_id=payload.get("match_id"),
@@ -789,7 +809,7 @@ class ReplayQueue:
         self.prune()
         if entry.state == STATE_TAKEN:
             raise ReplayTakeRefused(f"Replay entry {entry_id} was already taken at {_iso(entry.taken_at)}; an entry never airs twice.")
-        if entry.state != STATE_READY:
+        if entry.state != STATE_READY or entry_id in self._taking:
             raise ReplayTakeRefused(f"Replay entry {entry_id} is {entry.state}, not ready (offered); only a READY entry can be taken.")
         mode = self.director_mode()
         if via == "operator" and mode == "full_auto":
@@ -802,6 +822,16 @@ class ReplayQueue:
                 f"Take refused by the lull gate ({', '.join(gate['blocked_by'])}): replays never air over a live fight or in the suppressed late phases.",
                 gate=gate,
             )
+        # Claim synchronously before any await (Phase 45): a concurrent
+        # take/dismiss/prune must not air or kill this entry mid-take.
+        self._taking.add(entry_id)
+        try:
+            return await self._take_claimed(entry, taken_by)
+        finally:
+            self._taking.discard(entry_id)
+
+    async def _take_claimed(self, entry, taken_by):
+        entry_id = entry.id
         # Air via the existing replay.play path (service._broadcast via
         # play_clip for event replays; video entries broadcast the same
         # type with their rendered files + branding packaging).
@@ -855,7 +885,10 @@ class ReplayQueue:
             return None
 
     def dismiss(self, entry_id: str, dismissed_by: str = "operator") -> ReplayQueueEntry:
+        self.prune()
         entry = self._entries.get(entry_id)
+        if entry_id in self._taking:
+            raise ReplayTakeRefused(f"Replay entry {entry_id} is being taken; it cannot be dismissed.")
         if entry is None:
             raise ReplayEntryNotFound(entry_id)
         if entry.state in TERMINAL_STATES:
@@ -873,7 +906,7 @@ class ReplayQueue:
         now = now if now is not None else time.time()
         expired = 0
         for entry in self._entries.values():
-            if entry.state in LIVE_STATES and now >= entry.expires_at:
+            if entry.state in LIVE_STATES and entry.id not in self._taking and now >= entry.expires_at:
                 entry._set_state(STATE_EXPIRED)
                 entry.status_note = "Expired: the moment aged past the replay TTL without being taken."
                 entry.slot_label = None

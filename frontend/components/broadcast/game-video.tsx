@@ -51,6 +51,7 @@ type FeedState = 'connecting' | 'live' | 'error';
 
 export function GameVideo({ api, slot, mode = 'real', feedToken }: GameVideoProps) {
   const [feedState, setFeedState] = useState<FeedState>('connecting');
+  const [attempt, setAttempt] = useState(0);
   const simulator = mode === 'simulator';
 
   const base = api.replace(/\/+$/, '');
@@ -72,7 +73,20 @@ export function GameVideo({ api, slot, mode = 'real', feedToken }: GameVideoProp
   // "error" or "live" does not survive a slot switch.
   useEffect(() => {
     setFeedState('connecting');
+    setAttempt(0);
   }, [slot, mode, api, feedToken]);
+
+  // A transient failure (backend restart, capture starting late) must
+  // not pin the NO FEED slate forever: remount the <img> every 5s
+  // while in error so the stream can come back on its own.
+  useEffect(() => {
+    if (feedState !== 'error') return;
+    const t = setTimeout(() => {
+      setFeedState('connecting');
+      setAttempt((n) => n + 1);
+    }, 5000);
+    return () => clearTimeout(t);
+  }, [feedState]);
 
   const showSlate = feedState === 'error';
 
@@ -87,7 +101,7 @@ export function GameVideo({ api, slot, mode = 'real', feedToken }: GameVideoProp
     >
       {!showSlate ? (
         <img
-          key={`${slot}-${mode}`}
+          key={`${slot}-${mode}-${attempt}`}
           src={src}
           alt=""
           draggable={false}

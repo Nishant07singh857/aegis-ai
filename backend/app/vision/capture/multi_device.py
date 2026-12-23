@@ -535,7 +535,7 @@ class MultiDeviceCaptureManager:
                 "team_id": slot.team_id,
                 "team_name": slot.team_name,
                 "label": slot.display_label,
-                "feed_status": self._slot_status_locked(slot, set()).value,
+                "feed_status": self._slot_status_locked(slot, set(self._seen_cache[1])).value,
                 "set_by": set_by,
                 "at": self._utcnow_iso(),
             }
@@ -693,7 +693,7 @@ class MultiDeviceCaptureManager:
             if w > self.thumbnail_width:
                 scale = self.thumbnail_width / w
                 img = cv2.resize(
-                    img, (self.thumbnail_width, int(h * scale)),
+                    img, (self.thumbnail_width, max(1, int(h * scale))),
                     interpolation=cv2.INTER_AREA,
                 )
             ok, buf = cv2.imencode(

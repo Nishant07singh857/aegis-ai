@@ -107,19 +107,31 @@ class MatchClock:
         if event_type == MATCH_START_EVENT:
             self.begin(match_id=match_id)
         elif event_type == MATCH_END_EVENT:
-            self.finish()
+            self.finish(match_id=match_id)
 
     # ── state transitions ───────────────────────────────────────
 
     def begin(self, match_id: Optional[str] = None) -> None:
         """Start (or restart, for a new match) the clock."""
+        if (
+            self._state == STATE_LIVE
+            and match_id is not None
+            and str(match_id) == str(self._match_id)
+        ):
+            return  # redelivered match_start must not reset elapsed
         self._state = STATE_LIVE
         self._match_id = match_id
         self._started_at = self._clock()
         self._ended_elapsed = None
 
-    def finish(self) -> None:
+    def finish(self, match_id: Optional[str] = None) -> None:
         """Freeze the clock at the final elapsed duration."""
+        if (
+            match_id is not None
+            and self._match_id is not None
+            and str(match_id) != str(self._match_id)
+        ):
+            return  # a foreign match_end must not freeze this clock
         if self._state != STATE_LIVE:
             # A match_end with no live clock is honest: stay not_started
             # unless a match was actually timed.

@@ -18,8 +18,9 @@ import os
 import sys
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, os.path.join(REPO_ROOT, "backend"))
+_BACKEND = os.path.join(REPO_ROOT, "backend")
+if _BACKEND not in sys.path:
+    sys.path.insert(0, _BACKEND)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("aegis.export_cli")

@@ -361,7 +361,9 @@ class FightPredictor(BaseAgent):
         team_b_in_zone = team_b.get("in_zone", True)
         if team_a_in_zone and not team_b_in_zone:
             score += 10
-        
+        elif team_b_in_zone and not team_a_in_zone:
+            score -= 10  # was missing: zone advantage was one-way (Phase 45)
+
         # Compound
         team_a_compound = team_a.get("in_compound", False)
         team_b_compound = team_b.get("in_compound", False)

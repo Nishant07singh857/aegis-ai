@@ -204,7 +204,7 @@ export function MapCamView({
   const clock = useZoneClock(zone);
   const mountAt = useRef(Date.now());
   const [now, setNow] = useState(() => Date.now());
-  const expiredRef = useRef(false);
+  const expiredForRef = useRef<number | null>(null);
 
   // 1s ticker for the hold countdown (and the zone clock hook's own tick).
   useEffect(() => {
@@ -227,11 +227,16 @@ export function MapCamView({
   // At expiry, ask the parent to re-poll director state: the backend has
   // (or will, on that read) hard-cut back to "main". Fires once.
   useEffect(() => {
-    if (holdRemaining > 0 || expiredRef.current) return;
-    expiredRef.current = true;
-    const t = setTimeout(onHoldExpired, 400);
+    if (holdRemaining > 0 || expiredForRef.current === enteredMs) return;
+    const t = setTimeout(() => {
+      // Mark fired only when it actually fires (a callback-identity
+      // change clearing this timer must not swallow the expiry), and
+      // key it to this scene entry so a later map-cam entry re-fires.
+      expiredForRef.current = enteredMs;
+      onHoldExpired();
+    }, 400);
     return () => clearTimeout(t);
-  }, [holdRemaining, onHoldExpired]);
+  }, [holdRemaining, onHoldExpired, enteredMs]);
 
   const names = useMemo(
     () => facecamNames(standings, players),

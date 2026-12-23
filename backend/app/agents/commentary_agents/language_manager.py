@@ -227,10 +227,13 @@ class LanguageManager(BaseAgent):
         templates = profile.templates.get(template_key, [])
         
         if not templates:
-            # Fallback to English
-            en_profile = self.profiles.get(Language.ENGLISH)
-            if en_profile:
-                templates = en_profile.templates.get(template_key, [])
+            # Fallback chain: Hinglish (richest pool) then English.
+            for fb in (Language.HINGLISH, Language.ENGLISH):
+                fb_profile = self.profiles.get(fb)
+                if fb_profile:
+                    templates = fb_profile.templates.get(template_key, [])
+                if templates:
+                    break
         
         if not templates:
             return context.get("default", "")
@@ -242,8 +245,9 @@ class LanguageManager(BaseAgent):
         # Fill in context
         try:
             return template.format(**context)
-        except KeyError:
-            return template
+        except (KeyError, IndexError, ValueError):
+            # Never ship a raw "{player}" placeholder to broadcast.
+            return context.get("default", "")
     
     def get_exclamation(self, language: Optional[Language] = None) -> str:
         """Get a random exclamation in the active language"""
@@ -340,7 +344,7 @@ class LanguageManager(BaseAgent):
         if target_language == source:
             return _passthrough("source and target language are identical")
 
-        cache_key = f"{text}_{target_language.value}"
+        cache_key = f"{source.value}->{target_language.value}:{text}"
 
         # Check cache (only real translations are ever cached)
         if cache_key in self.translation_cache:

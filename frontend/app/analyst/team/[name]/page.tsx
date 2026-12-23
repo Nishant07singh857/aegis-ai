@@ -109,7 +109,7 @@ function StatEdgeRow({ edge, tone }: { edge: StatEdge; tone: "up" | "down" }) {
 
 function TeamDossierInner() {
   const params = useParams<{ name: string }>();
-  const teamName = decodeURIComponent(params?.name ?? "");
+  const teamName = params?.name ?? "";
   const { token } = useAuth();
 
   const [team, setTeam] = useState<TeamLite | null>(null);
@@ -119,6 +119,7 @@ function TeamDossierInner() {
   const [dossierError, setDossierError] = useState<string | null>(null);
   const [extraFights, setExtraFights] = useState<FightRow[] | null>(null);
   const [extraFightsMeta, setExtraFightsMeta] = useState<EnvelopeMeta | null>(null);
+  const [extraFightsError, setExtraFightsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // Phase 32 (K-H2): the dossier PDF endpoint is authenticated, so the
   // old plain <a href> download (no Authorization header) would 401.
@@ -134,7 +135,7 @@ function TeamDossierInner() {
 
     let found: TeamLite | null = null;
     try {
-      const json = await apiFetch<unknown>("/api/v1/teams", {
+      const json = await apiFetch<unknown>("/api/v1/teams?limit=500", {
         token: token ?? undefined,
       });
       const { data } = unwrapEnvelope<TeamLite[]>(json, []);
@@ -182,14 +183,21 @@ function TeamDossierInner() {
     // fights endpoint is the only source).
     try {
       const json = await apiFetch<unknown>(
-        `/api/v1/dossiers/fights?team_id=${encodeURIComponent(found.id)}`,
+        `/api/v1/dossiers/fights?team_id=${encodeURIComponent(found.id)}&limit=1000`,
         { token: token ?? undefined }
       );
       const { data, meta } = unwrapEnvelope<FightRow[]>(json, []);
       setExtraFights(Array.isArray(data) ? data : []);
       setExtraFightsMeta(meta);
-    } catch {
+      setExtraFightsError(null);
+    } catch (e) {
+      // A failed request is not "no fights" — say so honestly.
       setExtraFights(null);
+      setExtraFightsError(
+        e instanceof ApiError
+          ? `Fight history failed: ${e.body}`
+          : "Fight history request failed."
+      );
     }
 
     setLoading(false);
@@ -619,7 +627,12 @@ function TeamDossierInner() {
                     ) : undefined
                   }
                 >
-                  {fights.length > 0 ? (
+                  {extraFightsError ? (
+                    <AnalystEmptyState
+                      title="Fight history unavailable"
+                      message={extraFightsError}
+                    />
+                  ) : fights.length > 0 ? (
                     <ul className="space-y-2">
                       {fights.map((f, i) => (
                         <li

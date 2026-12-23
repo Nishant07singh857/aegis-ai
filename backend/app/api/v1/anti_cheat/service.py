@@ -32,8 +32,14 @@ class AntiCheatFlagService:
 
     async def record_flag(self, flag: Dict[str, Any]) -> AntiCheatFlag:
         """Persist one flag raised by a vision anti-cheat check."""
+        try:
+            confidence_score = float(flag.get("confidence_score") or 0.0)
+        except (TypeError, ValueError):
+            confidence_score = 0.0
+        evidence = flag.get("evidence")
         row = AntiCheatFlag(
             match_id=flag.get("match_id"),
+            tournament_id=flag.get("tournament_id"),
             check_name=str(flag.get("check_name") or "unknown"),
             cheat_type=str(flag.get("cheat_type") or "unknown"),
             player_id=flag.get("player_id"),
@@ -41,9 +47,9 @@ class AntiCheatFlagService:
             team_id=flag.get("team_id"),
             team_name=flag.get("team_name"),
             confidence=str(flag.get("confidence") or "inconclusive"),
-            confidence_score=float(flag.get("confidence_score") or 0.0),
+            confidence_score=confidence_score,
             description=str(flag.get("description") or ""),
-            evidence=dict(flag.get("evidence") or {}),
+            evidence=dict(evidence) if isinstance(evidence, dict) else {},
             status="pending",
         )
         self.db.add(row)

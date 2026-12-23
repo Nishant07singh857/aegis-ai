@@ -214,7 +214,10 @@ class LayoutManager:
             layout_type=layout_type,
             name=name or layout_id,
         )
-        
+        # Overwriting the active layout must not leave active_layout
+        # pointing at a fresh layout whose is_active is False.
+        if self.active_layout == layout_id:
+            layout.is_active = True
         self.layouts[layout_id] = layout
         return layout
     
@@ -234,7 +237,8 @@ class LayoutManager:
         layout = self.layouts.get(layout_id)
         if not layout:
             return False
-        
+        if any(e.element_id == element_id for e in layout.elements):
+            return False  # duplicate id would shadow in position dicts
         element = OverlayElement(
             element_id=element_id,
             element_type=element_type,
@@ -252,8 +256,9 @@ class LayoutManager:
         if not layout:
             return False
         
+        before = len(layout.elements)
         layout.elements = [e for e in layout.elements if e.element_id != element_id]
-        return True
+        return len(layout.elements) != before
     
     def set_element_visible(self, layout_id: str, element_id: str, visible: bool) -> bool:
         """Toggle element visibility"""

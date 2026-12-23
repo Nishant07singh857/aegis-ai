@@ -3,6 +3,11 @@
 AEGIS AI - Engagement Analyzer
 Analyzes team fight engagements, weapon usage patterns,
 effective range analysis, and team synergy in combat.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -216,6 +221,7 @@ class EngagementAnalyzer(BaseAgent):
         
         # Recent engagements buffer
         self.recent_engagements: deque = deque(maxlen=200)
+        self._player_team: Dict[str, str] = {}
         
         # Weapon database
         self.weapon_categories = {
@@ -305,6 +311,7 @@ class EngagementAnalyzer(BaseAgent):
         
         # Initialize player stats if needed
         self._init_player_stats(player_id, player_name)
+        self._player_team[player_id] = player_team_id
         self._init_team_stats(player_team_id, "")
         
         # Update player stats
@@ -402,7 +409,7 @@ class EngagementAnalyzer(BaseAgent):
         
         stats.total_damage += event.damage
         
-        if event.headshot:
+        if event.headshot and (event.is_kill or event.is_knock):
             stats.total_headshots += 1
         
         # Update engagement distance average
@@ -411,17 +418,19 @@ class EngagementAnalyzer(BaseAgent):
             stats.avg_engagement_distance * (n - 1) + event.distance
         ) / n
         
-        # Track range category
-        if event.distance <= 25:
-            stats.close_range_kills += 1
-        elif event.distance <= 100:
-            stats.medium_range_kills += 1
-        else:
-            stats.long_range_kills += 1
+        # Range KILLS: only actual kills (every engagement used to
+        # inflate these, corrupting role assessment).
+        if event.is_kill:
+            if event.distance <= 25:
+                stats.close_range_kills += 1
+            elif event.distance <= 100:
+                stats.medium_range_kills += 1
+            else:
+                stats.long_range_kills += 1
         
         # Update headshot percentage
         if stats.total_kills + stats.total_knocks > 0:
-            stats.headshot_percentage = (
+            stats.headshot_percentage = min(100.0,
                 stats.total_headshots / (stats.total_kills + stats.total_knocks) * 100
             )
         
@@ -492,8 +501,7 @@ class EngagementAnalyzer(BaseAgent):
         ws.update_accuracy()
         
         # Update favorite/best weapon
-        if not stats.favorite_weapon or ws.kills > stats.weapon_stats.get(
-            stats.favorite_weapon, WeaponStats(weapon_name="")).kills:
+        if not stats.favorite_weapon or ws.kills > (stats.weapon_stats[stats.favorite_weapon].kills if stats.favorite_weapon in stats.weapon_stats else -1):
             stats.favorite_weapon = weapon
     
     def _update_kill_streak(self, player_id: str, is_kill: bool) -> None:
@@ -669,7 +677,8 @@ class EngagementAnalyzer(BaseAgent):
         roles = defaultdict(list)
         
         for player_id, pstats in self.player_stats.items():
-            # Find players in this team (would need team membership data)
+            if self._player_team.get(player_id) != team_id:
+                continue
             if pstats.primary_role:
                 roles[pstats.primary_role.value].append(pstats.player_name)
         
@@ -840,6 +849,7 @@ class EngagementAnalyzer(BaseAgent):
         self.player_stats.clear()
         self.team_stats.clear()
         self.recent_engagements.clear()
+        self._player_team.clear()
         self._log.info("Engagement analyzer reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

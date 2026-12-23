@@ -76,7 +76,7 @@ Caster ye padh ke bolega:
 - Ticker: milestone alerts
 
 ## Implementation
-- `backend/app/agents/narrative/storyteller.py` — story generation
-- `backend/app/agents/prediction/win_probability.py` — win chance calc
+- `backend/app/agents/narrative_agents/storyteller.py` — story generation
+- `backend/app/agents/prediction_agents/win_probability.py` — win chance calc
 - Frontend: story feed component + graphics
 - Data: fight history, player stats, zone history (all from DB)

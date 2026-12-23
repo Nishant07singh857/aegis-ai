@@ -35,6 +35,8 @@ interface Contender {
 function tallyEliminators(events: KillEvent[]): Contender[] {
   const byPlayer = new Map<string, Contender>();
   for (const e of events) {
+    // Finishes only — a knock is not a finish.
+    if (e.isKnock) continue;
     const key = `${e.killerTeamId}::${e.killer}`;
     const cur = byPlayer.get(key);
     if (cur) {

@@ -88,7 +88,7 @@ export function TopBar() {
   const navItems = NAV_BY_ROLE[role];
 
   const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname.startsWith(href);
+    href === "/" ? pathname === "/" : (pathname?.startsWith(href) ?? false);
 
   const handleLogout = () => {
     logout();

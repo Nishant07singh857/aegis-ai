@@ -309,8 +309,13 @@ class IconMatcher:
                 log.warning("icon_matcher_no_manifest", path=manifest_path,
                             error=scrub_db_error_text(exc))
                 return
+            if not isinstance(manifest, dict):
+                log.warning("icon_matcher_bad_manifest", path=manifest_path)
+                return
             loaded = 0
             for entry in manifest.get("templates", []):
+                if not isinstance(entry, dict):
+                    continue
                 family = str(entry.get("weapon_id") or "")
                 fname = str(entry.get("file") or "")
                 if not family or not fname:

@@ -137,6 +137,12 @@ class ZoneClock:
                 }
             self.phase = phase_int
             self.phase_started_at = float(ts)
+            if not (isinstance(timer, (int, float))
+                    and not isinstance(timer, bool) and timer > 0):
+                # No timer read for the new phase: the old phase's
+                # countdown must not carry over (Phase 45).
+                self._timer_ts = None
+                self._timer_seconds = None
             # The timer read riding the reset edge is the new phase's
             # countdown at its start — the best available duration.
             self.phase_duration_s = (
@@ -261,7 +267,9 @@ class RotationTracker:
         elif state["active_rotation"] is None:
             ax, ay, _ = state["anchor"]
             disp = distance((float(x), float(y)), (ax, ay))
-            if disp > ROTATION_PENDING_DISPLACEMENT_PX and state["pending_start_ts"] is None:
+            if disp <= ROTATION_PENDING_DISPLACEMENT_PX:
+                state["pending_start_ts"] = None  # settled back at anchor
+            elif state["pending_start_ts"] is None:
                 state["pending_start_ts"] = float(ts)
             if disp >= ROTATION_START_DISPLACEMENT_PX:
                 started_at = state["pending_start_ts"] or float(ts)

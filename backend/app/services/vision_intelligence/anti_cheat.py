@@ -285,7 +285,12 @@ class VisionAntiCheatAnalyzer:
             point = (float(x), float(y))
         except (TypeError, ValueError):
             return None
+        if not (math.isfinite(point[0]) and math.isfinite(point[1])
+                and math.isfinite(now)):
+            return None
         previous = self._last_positions.get(marker_key)
+        if previous is not None and now <= previous[2]:
+            return None  # stale/out-of-order: never rewrite the track
         self._last_positions[marker_key] = (point[0], point[1], now)
         if previous is None:
             return None
@@ -370,7 +375,7 @@ class VisionAntiCheatAnalyzer:
         now = self._clock() if ts is None else float(ts)
         times = self._kill_times[killer_key]
         times.append(now)
-        window = [t for t in times if now - t <= 60.0]
+        window = [t for t in times if 0.0 <= now - t <= 60.0]
         if len(window) <= MAX_LEGIT_KILLS_PER_MINUTE:
             return None
         # Debounce: one flag per killer per window, not per kill.

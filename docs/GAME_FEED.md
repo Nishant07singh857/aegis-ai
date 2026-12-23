@@ -12,9 +12,11 @@ versus what needs a real feed.
   structured broadcast events (kills, knocks, fight windows). There is no
   video DVR; `replay.play` re-emits events over the WS fan-out, it never
   carries video frames (`Clip.is_video` is always `false` by design).
-- **The observer agents have nothing real to watch yet.** The kill feed,
-  replay buffer, and highlight detector all consume *normalized events* —
-  which source produces them is the adapter's job.
+- **The vision pipeline is the real producer.** Observer-phone spectator
+  capture + detectors (killfeed OCR/model, HUD readers) emit normalized
+  events today (Phases 14/21/24); the replay buffer and highlight
+  detector consume them. What is NOT proven yet is a live practice
+  scrim with real phone feeds — see `docs/OBSERVER_SETUP.md`.
 
 ## The contract: NormalizedEvent
 
@@ -24,7 +26,7 @@ Every feed source speaks one schema —
 ```jsonc
 {
   "event_id": "uuid (auto if omitted)",
-  "event_type": "kill | knock | team_wipe | zone_update | match_start | match_end | standings_update | commentary",
+  "event_type": "kill | knock | team_wipe | zone_update | match_start | match_end | standings_update | commentary | alive_count | team_status | hp_update | utility | position_update | healing | loot | airdrop_spotted | flare_used (17 types, FeedEventType)",
   "ts": 1729250000.0,          // epoch seconds, in-game time
   "match_id": "match-123",     // optional
   "player": "NinjaBoy",        // actor (killer)
@@ -56,18 +58,17 @@ is active.
    via `POST /api/v1/feed/ingest` (or a future operator console page).
    Low-tech, works for scrims, scales badly — but it's real data, not a
    simulation.
-3. **Future CV pipeline.** A computer-vision pipeline reading the
-   observer client's kill feed region via OCR and emitting normalized
-   events. Not built yet; the adapter interface (`BaseFeedAdapter`) is
-   where it plugs in.
+3. **CV pipeline (built).** The vision pipeline reading observer-phone
+   spectator screens (killfeed OCR + trained model, HUD/minimap readers)
+   emits normalized events through this same contract — spectator
+   capture only, no game API. Live-scrim proof is still pending.
 
 ## What works WITHOUT a real feed (today)
 
-- **Simulator adapter** (`simulator.py`) — active by default. The
-  built-in match simulator already publishes `kill_event`/`knock_event`
-  to the event bus; the adapter declares it as the live source. The
-  replay buffer fills, the highlight detector scores real (simulated)
-  fights, and `GET /replay/highlights` returns a genuine reel.
+- **Simulator adapter** (`simulator.py`) — OFF by default. It runs only
+  with `DEMO_MODE=1`, and its payloads are labelled demo. With DEMO_MODE
+  off and no live feed connected, endpoints report that honestly
+  instead of inventing events.
 - Everything downstream is source-agnostic: swap the adapter, keep the
   consumers.
 

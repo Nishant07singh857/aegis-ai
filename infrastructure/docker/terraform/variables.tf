@@ -1,1 +1,1 @@
-# Auto-generated placeholder for variables.tf
+# No variables yet — see main.tf (not implemented, fail-fast stub).

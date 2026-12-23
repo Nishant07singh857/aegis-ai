@@ -153,7 +153,12 @@ def score_live_win_probability(
         if alive <= 0:
             continue  # eliminated — 0% and excluded from the cards
         kills = int(t.get("kills") or t.get("finishes") or 0)
-        in_zone = bool(t.get("in_zone", True))
+        # Missing zone status = no zone bonus, never an invented
+        # in-zone +5 (matches StorytellerAgent._heuristic_win_prob,
+        # which treats a missing in_zone as falsy). Phase 45.
+        in_zone = bool(t.get("in_zone", False))
+        if not t.get("team_id"):
+            continue  # no identity — never score a literal "None" team
         team_id = str(t.get("team_id"))
 
         base = alive * alive_weight + kills * BASE_WEIGHTS["kills"]

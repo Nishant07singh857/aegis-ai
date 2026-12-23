@@ -170,6 +170,8 @@ class RundownService:
                 else max(0, min(int(order), len(self._segments)))
             )
             self._segments.insert(insert_at, segment)
+            if 0 <= self._current_index and insert_at <= self._current_index:
+                self._current_index += 1  # pointer follows its segment
             self._renumber()
             self._touch(updated_by)
             out = copy.deepcopy(segment)
@@ -257,6 +259,7 @@ class RundownService:
         """Delete a segment. Returns the new full state."""
         async with self._lock:
             idx = self._index_or_raise(segment_id)
+            removed_current = self._current_index
             del self._segments[idx]
             if self._current_index > idx:
                 self._current_index -= 1
@@ -272,7 +275,9 @@ class RundownService:
                     self._started_at = None
             if self._current_index == -1:
                 self._segment_started_at = None
-            else:
+            elif idx == removed_current:
+                # Only a removed live segment restarts the clock;
+                # removing another segment must not (Phase 45).
                 self._segment_started_at = _utcnow_iso()
             self._renumber()
             self._touch(updated_by)
@@ -361,7 +366,11 @@ class RundownService:
 
     async def _broadcast(self, message: Dict[str, Any]) -> None:
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception as exc:
+                logger.warning("rundown listener failed",
+                               error=scrub_db_error_text(exc)[:200])
 
     async def _publish_event(self, state: Dict[str, Any]) -> None:
         """Emit the change on the event bus (persistent event side).

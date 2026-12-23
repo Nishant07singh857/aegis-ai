@@ -95,7 +95,7 @@ function TeamCard({
 
   return (
     <div
-      className={`${enterClass} relative overflow-hidden rounded-lg bg-black/70 backdrop-blur-sm`}
+      className={`${enterClass('up')} relative overflow-hidden rounded-lg bg-black/70 backdrop-blur-sm`}
       style={{ animationDelay: `${rank * 0.08}s`, border: leader ? `1px solid ${accent}` : '1px solid rgba(255,255,255,0.12)' }}
     >
       {leader && <span className="ag-glow" aria-hidden />}

@@ -53,8 +53,12 @@ def normalize(vectors: List[List[float]]) -> List[List[float]]:
         raise ValueError("normalize() needs at least one vector")
 
     dim = len(vectors[0])
+    if dim == 0:
+        raise ValueError("vectors must have at least one dimension")
     if any(len(v) != dim for v in vectors):
         raise ValueError("all vectors must have the same dimension")
+    if any(not math.isfinite(x) for v in vectors for x in v):
+        raise ValueError("vectors must contain only finite values")
 
     n = len(vectors)
     means = [sum(v[i] for v in vectors) / n for i in range(dim)]
@@ -147,6 +151,13 @@ def fit(
         )
     if n_init < 1:
         raise ValueError(f"n_init must be >= 1, got {n_init}")
+    if max_iter < 1:
+        # max_iter=0 used to return labels [-1]*n with a fabricated inertia.
+        raise ValueError(f"max_iter must be >= 1, got {max_iter}")
+    if dim == 0:
+        raise ValueError("vectors must have at least one dimension")
+    if any(not math.isfinite(x) for v in vectors for x in v):
+        raise ValueError("vectors must contain only finite values")
 
     best: Optional[KMeansResult] = None
 

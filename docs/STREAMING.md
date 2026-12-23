@@ -173,6 +173,12 @@ From the repo root, with the base stack's secrets already exported (see
 export YOUTUBE_STREAM_KEY='...'
 export TWITCH_STREAM_KEY='...'
 
+# 1b. feed credential (REQUIRED for the default /broadcast/output page,
+# see §0b — without it the streamer fails fast): either a pre-minted
+# FEED_TOKEN, or an operator API key so the entrypoint mints one itself
+# (3600s TTL; restart the streamer to re-mint for longer sessions).
+export AEGIS_API_KEY='...'   # AEGIS_BACKEND_URL defaults to http://backend:8000 in compose
+
 # 2. start the stack plus the streamer
 docker compose -f infrastructure/docker/docker-compose.prod.yml \
                -f infrastructure/docker/docker-compose.streaming.yml \
@@ -213,7 +219,7 @@ a host reboot; start it when you mean to go live.
 | `FACEBOOK_STREAM_KEY` | *(empty)* | Facebook stream key. |
 | `DIRECTOR_URL` | `http://frontend:3000/broadcast/output?bg=brand` | Page the streamer captures. `?bg=brand` = opaque plate (for direct capture); omit it for a transparent background (for downstream compositing). Any overlay URL works for a widget-only stream. The entrypoint appends `feed_token=` for `/broadcast/output` URLs (see §0b). |
 | `FEED_TOKEN` | *(empty)* | Pre-minted short-lived feed token (Phase 32, K-C1). Either this or `AEGIS_BACKEND_URL` + `AEGIS_API_KEY` is required for `/broadcast/output` captures. |
-| `AEGIS_BACKEND_URL` | *(empty)* | Backend origin (e.g. `http://backend:8000`) used to mint a feed token. |
+| `AEGIS_BACKEND_URL` | `http://backend:8000` (compose default) | Backend origin used to mint a feed token. |
 | `AEGIS_API_KEY` | *(empty)* | Operator API key used to mint a feed token. |
 | `STREAM_WIDTH` / `STREAM_HEIGHT` | `1280` / `720` | Capture resolution. |
 | `STREAM_FPS` | `30` | Capture frame rate. |
@@ -225,7 +231,7 @@ a host reboot; start it when you mean to go live.
 - **Container exits immediately with "no stream destination configured"** —
   you started the profile without exporting any `*_STREAM_KEY`. Set at least
   one and re-run.
-- **"frontend did not answer after 60s"** — the base stack isn't up. Start
+- **"frontend did not answer after ~120s"** — the base stack isn't up. Start
   the base compose file first, then add the overlay, or just run the combined
   command above (the streamer waits via `depends_on`).
 - **Chromium shows a blank page** — the director page needs the backend API;
@@ -256,7 +262,7 @@ Every AEGIS broadcast surface is a plain web page, so each one works as an
 | Standings | `http://localhost:3000/overlays/standings` | Tournament standings panel. |
 | Lower third | `http://localhost:3000/overlays/lower-third` | Player/caster name strap. |
 
-All five update live over the backend websocket feed — no page refreshes, no
+All six update live over the backend websocket feed — no page refreshes, no
 mock data. In OBS you then stream to YouTube/Twitch/Facebook with the same
 stream keys from §1 (OBS Settings → Stream), and you can layer your own
 camera, microphone, and scenes on top. This is the fastest way to get on air
@@ -266,11 +272,13 @@ today and the easiest way to combine AEGIS graphics with a human caster.
 
 ## 6. Honest limits — what the stream shows today
 
-- **There is no real game video feed yet.** The vision pipeline
-  (`backend/app/vision/`) is built to ingest a match feed, but nothing is
-  feeding it real gameplay right now. What you see on the director page and
-  overlays is the real layout, real components, and real websocket plumbing —
-  driven by the **simulated match engine**, not a live match.
+- **No live match has been proven on this stream yet.** The vision
+  pipeline (`backend/app/vision/`) ingests observer-phone spectator feeds
+  (see `docs/OBSERVER_SETUP.md`), and with `DEMO_MODE` off (the default)
+  the director page/overlays show that real feed or an honest no-feed
+  state — never simulated data. But no practice scrim with real phone
+  feeds and no real RTMP push have been demonstrated yet (§0), so treat
+  the first live session as a proof run, not a finished broadcast.
 - **Audio: there is none on the stream — video-only, honestly.** The
   streamer entrypoint encodes with `-an` and no audio input at all ("no
   faked silent track", `infrastructure/docker/streamer-entrypoint.sh`):
@@ -283,11 +291,11 @@ today and the easiest way to combine AEGIS graphics with a human caster.
 - **The picture is the web UI**, captured at 720p. It looks like a broadcast
   graphics package, not a game client — because that is what it is.
 
-The path to a real match broadcast is: get a real game feed into the vision
-ingestion pipeline (screen capture, observer client, or tournament API) →
-the overlays and director keep working unchanged, because they already
-render from live events. Real game capture is your future step, not
-something this guide pretends exists.
+The path to a real match broadcast is: connect observer phones in BGMI
+spectator mode (screen capture only — there is no game/tournament API,
+ever) → the overlays and director render from the live vision events.
+Proving that end-to-end in a practice scrim is the remaining step, not
+something this guide pretends is already done.
 
 ---
 

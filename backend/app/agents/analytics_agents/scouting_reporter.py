@@ -4,6 +4,11 @@ AEGIS AI - Scouting Reporter
 Automated talent identification and scouting reports.
 Analyzes player potential, compares players, and generates
 professional scouting reports for team recruitment.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -677,7 +682,7 @@ class ScoutingReporter(BaseAgent):
             # Project peak (max realistic improvement over 50 matches)
             remaining_growth = min(50, 100 - report.overall_rating)
             projected_improvement = growth_per_match * 50 * 50  # 50 matches, scaled
-            report.projected_peak = min(99, report.overall_rating + projected_improvement)
+            report.projected_peak = max(0.0, min(99, report.overall_rating + projected_improvement))
         else:
             report.projected_peak = report.overall_rating
     
@@ -865,6 +870,7 @@ class ScoutingReporter(BaseAgent):
         """Reset scouting reporter"""
         self.reports.clear()
         self.report_history.clear()
+        self.player_database.clear()
         self._log.info("Scouting reporter reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

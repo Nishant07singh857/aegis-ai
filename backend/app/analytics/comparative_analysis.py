@@ -101,17 +101,21 @@ class ComparativeAnalyzer:
         ]
         
         for key, label, direction in metrics_to_compare:
-            val_a = team_a.get(key, 0)
-            val_b = team_b.get(key, 0)
-            
-            if direction == "higher":
+            # Missing data is unknown, never 0: a missing avg_placement
+            # of 0 would otherwise "beat" every real placement.
+            val_a = team_a.get(key)
+            val_b = team_b.get(key)
+
+            if val_a is None or val_b is None:
+                advantage = "unknown"
+            elif direction == "higher":
                 advantage = "a" if val_a > val_b else "b" if val_b > val_a else "tie"
             else:
                 advantage = "a" if val_a < val_b else "b" if val_b < val_a else "tie"
-            
+
             comparison.metrics[label] = {
-                "team_a": round(val_a, 1),
-                "team_b": round(val_b, 1),
+                "team_a": round(val_a, 1) if val_a is not None else None,
+                "team_b": round(val_b, 1) if val_b is not None else None,
                 "advantage": advantage,
             }
             
@@ -171,17 +175,19 @@ class ComparativeAnalyzer:
         ]
         
         for key, label, direction in metrics_to_compare:
-            val_a = player_a.get(key, 0)
-            val_b = player_b.get(key, 0)
-            
-            if direction == "higher":
+            val_a = player_a.get(key)
+            val_b = player_b.get(key)
+
+            if val_a is None or val_b is None:
+                advantage = "unknown"
+            elif direction == "higher":
                 advantage = "a" if val_a > val_b else "b" if val_b > val_a else "tie"
             else:
                 advantage = "a" if val_a < val_b else "b" if val_b < val_a else "tie"
-            
+
             comparison.metrics[label] = {
-                "player_a": round(val_a, 1),
-                "player_b": round(val_b, 1),
+                "player_a": round(val_a, 1) if val_a is not None else None,
+                "player_b": round(val_b, 1) if val_b is not None else None,
                 "advantage": advantage,
             }
             

@@ -1,8 +1,10 @@
 # =============================================================================
 # AEGIS AI — distributed cluster overlay
 #
-# Adds extra backend NODES to an existing stack WITHOUT changing any base
-# compose file. Use it on top of dev (or staging/prod):
+# Adds extra backend NODES to the DEV stack WITHOUT changing the base
+# compose file. DEV ONLY: the extra nodes use Dockerfile.dev, the dev
+# env_file and the dev database credentials — do not layer this on
+# staging/prod. Use it on top of dev:
 #
 #   docker compose -f infrastructure/docker/docker-compose.dev.yml \
 #                  -f infrastructure/docker/docker-compose.cluster.yml \
@@ -32,7 +34,10 @@
 # its /cluster/nodes view honestly reports only itself (standalone=true).
 # =============================================================================
 
-name: aegis-cluster
+# No top-level `name:` here on purpose: the overlay must inherit the
+# base file's project name (aegis-dev), otherwise compose starts a
+# SECOND project (own postgres/redis/volumes) instead of adding nodes
+# to the running dev stack.
 
 services:
   backend-api-2:

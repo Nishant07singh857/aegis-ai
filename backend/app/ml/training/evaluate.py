@@ -19,8 +19,9 @@ import os
 import sys
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, os.path.join(REPO_ROOT, "backend"))
+_BACKEND = os.path.join(REPO_ROOT, "backend")
+if _BACKEND not in sys.path:
+    sys.path.insert(0, _BACKEND)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("aegis.eval_cli")
@@ -40,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--batch", type=int, default=16)
     p.add_argument("--device", default="auto")
-    p.add_argument("--conf", type=float, default=0.25)
+    p.add_argument("--conf", type=float, default=0.001, help="val conf; keep 0.001 or mAP is truncated")
     p.add_argument("--iou", type=float, default=0.6)
     p.add_argument("--out", default="runs/killfeed_eval",
                    help="directory for report.txt / report.md / report.json.")

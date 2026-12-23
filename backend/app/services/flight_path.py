@@ -30,6 +30,7 @@ an honest empty list.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections import Counter, defaultdict
 from typing import Any, Callable, Dict, List, Optional
@@ -145,6 +146,10 @@ class FlightPathService:
             raise ValueError("start_poi and end_poi must be non-empty strings.")
         start = self._resolve_poi(map_id, start_poi)
         end = self._resolve_poi(map_id, end_poi)
+        # A newly set path is a new match context: re-arm drop-clash
+        # detection and drop the previous match's alerts.
+        self._drop_clash_emitted = set()
+        self.drop_clash_alerts = []
         self._path = {
             "is_set": True,
             "source": "director-set",
@@ -195,7 +200,7 @@ class FlightPathService:
                 "end": None,
                 "updated_by": None,
             }
-        return dict(self._path)
+        return copy.deepcopy(self._path)
 
     # ── predicted drops ─────────────────────────────────────────
 
@@ -233,8 +238,14 @@ class FlightPathService:
             or start.get("x") is None or end.get("x") is None
         ):
             return []
-        ax, ay = float(start["x"]), float(start["y"])
-        bx, by = float(end["x"]), float(end["y"])
+        try:
+            ax, ay = float(start["x"]), float(start["y"])
+            bx, by = float(end["x"]), float(end["y"])
+            corridor_half_width = float(corridor_half_width)
+        except (TypeError, ValueError):
+            return []
+        if not all(math.isfinite(v) for v in (ax, ay, bx, by, corridor_half_width)):
+            return []
         map_id = self._path["map_id"]
 
         per_team: Dict[str, Dict[str, Any]] = {}
@@ -244,6 +255,8 @@ class FlightPathService:
             if point is None:
                 continue
             px, py = point
+            if not (math.isfinite(px) and math.isfinite(py)):
+                continue
             t = projection_t(px, py, ax, ay, bx, by)
             if t < -ENDPOINT_OVERSHOOT or t > 1.0 + ENDPOINT_OVERSHOOT:
                 continue

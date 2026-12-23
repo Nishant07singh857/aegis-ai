@@ -111,8 +111,8 @@ function RundownInner() {
       setFormError('Give the segment a title.');
       return;
     }
-    if (!Number.isFinite(mins) || mins <= 0) {
-      setFormError('Duration must be more than 0 minutes.');
+    if (!Number.isFinite(mins) || Math.round(mins * 60) < 1) {
+      setFormError('Duration must be at least 1 second.');
       return;
     }
     setBusy(true);
@@ -206,7 +206,11 @@ function RundownInner() {
               <button
                 type="button"
                 onClick={handleAdvance}
-                disabled={busy}
+                disabled={
+                  busy ||
+                  segments.length === 0 ||
+                  currentIndex >= segments.length - 1
+                }
                 className="rounded-md bg-[#00f0ff] px-4 py-1.5 text-sm font-bold text-black hover:bg-cyan-300 disabled:opacity-40"
               >
                 {currentIndex < 0 ? 'Start show' : 'Advance →'}

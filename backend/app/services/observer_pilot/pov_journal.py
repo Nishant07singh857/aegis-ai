@@ -82,9 +82,12 @@ class POVJournal(JournalSchedulingMixin):
         try:
             self.stats["events_seen"] += 1
             row_id = str(uuid.uuid4())
-            record = {"id": row_id, **copy.deepcopy(entry)}
+            snapshot = copy.deepcopy(entry)
+            record = {**snapshot, "id": row_id}
             self._ring.append(record)
-            self._schedule(lambda: self._persist(row_id, entry))
+            # Persist the snapshot, not the caller's dict: later caller
+            # mutation must not rewrite the journaled event (Phase 45).
+            self._schedule(lambda: self._persist(row_id, snapshot))
             return row_id
         except Exception as exc:  # pragma: no cover - defensive
             self.stats["events_dropped"] += 1

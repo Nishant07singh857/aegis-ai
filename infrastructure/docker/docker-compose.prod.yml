@@ -7,7 +7,15 @@
 #
 #   export POSTGRES_PASSWORD='<strong-db-password>'
 #   export SECRET_KEY='<strong-random-secret>'
+#   export FERNET_KEY='<fernet-key>'   # required too (see backend env below)
+#   export NEXT_PUBLIC_API_URL='https://api.example.com'  # required build arg
 #   docker compose -f infrastructure/docker/docker-compose.prod.yml up -d --build
+#
+# NOTE: the backend port is intentionally NOT published in prod; the
+# public API origin above must reach it via a reverse proxy on the
+# compose network (or publish 8000 yourself). The bundled
+# infrastructure/docker/nginx/ configs are a reference proxy (not wired
+# into compose, no TLS) — adapt them or bring your own TLS terminator.
 #
 # Trained vision model: the host model directory is bind-mounted READ-ONLY
 # at /app/models (default: ../../backend/models relative to this file;

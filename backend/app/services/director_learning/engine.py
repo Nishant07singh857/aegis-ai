@@ -883,9 +883,8 @@ def periodic_analysis_callable(
     The engine does NOT start its own loop (no busy loop); the
     coordinator registers this with its lifespan scheduler if wanted.
     """
-    target = engine or _engine
-
     async def _run() -> List[Dict[str, Any]]:
+        target = engine or _engine  # resolve late: registration may follow
         if target is None:
             return []
         return await target.run_analysis()

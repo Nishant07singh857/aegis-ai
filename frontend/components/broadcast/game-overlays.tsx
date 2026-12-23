@@ -54,6 +54,9 @@ export function useObservedTeam(
 
   useEffect(() => {
     let cancelled = false;
+    // Camera switched: drop the previous slot's team immediately so the
+    // facecam/player panel never labels the new feed with the old team.
+    setTeam(null);
     const load = async () => {
       try {
         const res = await fetch(`${api.replace(/\/+$/, '')}/api/v1/observers`, {
@@ -163,7 +166,14 @@ export function useObserved(
           `${api.replace(/\/+$/, '')}/api/v1/vision-intelligence/status`,
           { headers: token ? { Authorization: `Bearer ${token}` } : {} }
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled)
+            setObserved({
+              hp: null, boost: null, alive_count: null,
+              team_status: null, hp_by_slot: null, boost_by_slot: null,
+            });
+          return;
+        }
         const body = (await res.json()) as VisionStatusBody;
         const o = body.observed ?? null;
         if (!cancelled) {
@@ -181,7 +191,12 @@ export function useObserved(
           });
         }
       } catch {
-        /* status unavailable — keep last known / nulls ("—") */
+        /* status unavailable — honest nulls ("—"), never frozen values */
+        if (!cancelled)
+          setObserved({
+            hp: null, boost: null, alive_count: null,
+            team_status: null, hp_by_slot: null, boost_by_slot: null,
+          });
       }
     };
     load();

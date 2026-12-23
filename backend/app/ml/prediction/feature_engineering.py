@@ -260,6 +260,7 @@ class FeatureEngineer:
     
     def fit_normalizer(self, X: np.ndarray) -> None:
         """Fit normalizer on data"""
+        self.scaler = None  # never silently reuse a stale scaler
         
         if self.config.normalization_method == "standard":
             from sklearn.preprocessing import StandardScaler
@@ -271,6 +272,11 @@ class FeatureEngineer:
             from sklearn.preprocessing import RobustScaler
             self.scaler = RobustScaler()
         
+        if self.scaler is None:
+            raise ValueError(
+                f"unknown normalization_method {self.config.normalization_method!r}; "
+                "use standard, minmax or robust"
+            )
         if self.scaler:
             self.scaler.fit(X)
             self._log.info(f"Normalizer fitted: {self.config.normalization_method}")
@@ -397,7 +403,7 @@ class FeatureEngineer:
     def _safe_ratio(self, a: float, b: float, default: float = 1.0) -> float:
         """Safe division for ratios"""
         if b == 0:
-            return default if a == 0 else float('inf')
+            return default  # inf would poison downstream scalers/models
         return a / b
     
     def save(self, path: str) -> None:
@@ -418,6 +424,8 @@ class FeatureEngineer:
             self.scaler = data.get("scaler")
             self.encoders = data.get("encoders", {})
             self.selected_features = data.get("selected_features", [])
+            if data.get("config") is not None:
+                self.config = data["config"]
             return True
         except Exception as e:
             self._log.error(f"Failed to load feature engineer: {scrub_db_error_text(e)}")

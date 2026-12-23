@@ -19,7 +19,7 @@ import type { MilestoneData, MilestoneTemplate, Story } from './types';
 
 /** Re-key on a new story so the entrance + 5s timer restart. */
 function storyKey(story: Story<MilestoneData>): string {
-  return `${story.title}::${story.body}::${story.data.player ?? ''}`;
+  return `${story.title}::${story.body}::${story.data.player ?? ''}::${story.data.milestone ?? ''}::${story.data.team_tag ?? ''}`;
 }
 
 function GoldShell({

@@ -332,7 +332,7 @@ class POVPilotRules:
         return [
             (kind, at)
             for kind, at in self._killfeed_for(signals, roster_index)
-            if now - at <= window
+            if 0.0 <= now - at <= window
         ]
 
     def _is_fighting(self, player: PlayerPOV, signals: PilotSignals) -> bool:

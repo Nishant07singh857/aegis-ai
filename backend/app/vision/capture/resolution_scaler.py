@@ -90,6 +90,9 @@ class FeedAllocation:
     current_fps: int = 20
     is_transitioning: bool = False
     transition_start: float = 0.0
+    transition_from_width: int = 1280
+    transition_from_height: int = 720
+    transition_from_fps: int = 20
     bandwidth_used: float = 0.0
 
 
@@ -162,7 +165,8 @@ class ResolutionScaler:
         # Check if actually changing
         if (resolution[0] != allocation.target_width or
             resolution[1] != allocation.target_height or
-            fps != allocation.target_fps):
+            fps != allocation.target_fps or
+            bitrate != allocation.target_bitrate):
             
             allocation.target_width = resolution[0]
             allocation.target_height = resolution[1]
@@ -170,6 +174,9 @@ class ResolutionScaler:
             allocation.target_bitrate = bitrate
             
             # Start transition
+            allocation.transition_from_width = allocation.current_width
+            allocation.transition_from_height = allocation.current_height
+            allocation.transition_from_fps = allocation.current_fps
             allocation.is_transitioning = True
             allocation.transition_start = time.time()
             
@@ -228,17 +235,22 @@ class ResolutionScaler:
                 allocation.current_fps = allocation.target_fps
                 allocation.is_transitioning = False
             else:
-                # Interpolate
+                # Interpolate from transition START values; using the
+                # already-interpolated current values compounds per call.
                 progress = elapsed / self.config.transition_time_ms
                 allocation.current_width = int(
-                    allocation.current_width + 
-                    (allocation.target_width - allocation.current_width) * progress
+                    allocation.transition_from_width +
+                    (allocation.target_width - allocation.transition_from_width) * progress
                 )
                 allocation.current_height = int(
-                    allocation.current_height + 
-                    (allocation.target_height - allocation.current_height) * progress
+                    allocation.transition_from_height +
+                    (allocation.target_height - allocation.transition_from_height) * progress
                 )
-        
+                allocation.current_fps = int(
+                    allocation.transition_from_fps +
+                    (allocation.target_fps - allocation.transition_from_fps) * progress
+                )
+
         return (allocation.current_width, allocation.current_height)
     
     def get_current_fps(self, source_id: str) -> Optional[int]:
@@ -296,16 +308,26 @@ class ResolutionScaler:
         if self.is_within_budget():
             return
         
-        # Get feeds sorted by priority (lowest first)
+        # Lowest priority first (CRITICAL is index 0 -> reverse).
+        # Project from TARGET values: current_* only catches up after
+        # the transition, so checking current downgrades every feed.
         sorted_feeds = sorted(
             self.allocations.values(),
             key=lambda a: list(PriorityLevel).index(a.priority),
+            reverse=True,
         )
-        
+
+        def _projected_total() -> float:
+            return sum(
+                a.target_bitrate * (a.target_fps / 30)
+                * (a.target_width * a.target_height / (1920 * 1080))
+                for a in self.allocations.values()
+            )
+
         for allocation in sorted_feeds:
-            if self.is_within_budget():
+            if _projected_total() <= self.config.total_bandwidth_budget:
                 break
-            
+
             # Reduce resolution of this feed
             current_res = (allocation.current_width, allocation.current_height)
             
@@ -322,6 +344,9 @@ class ResolutionScaler:
                 allocation.target_height = 360
                 allocation.target_fps = max(5, allocation.target_fps - 5)
             
+            allocation.transition_from_width = allocation.current_width
+            allocation.transition_from_height = allocation.current_height
+            allocation.transition_from_fps = allocation.current_fps
             allocation.is_transitioning = True
             allocation.transition_start = time.time()
             

@@ -86,18 +86,20 @@ class SourceManager:
         
         source_kind = self._get_obs_source_kind(source_type)
         
-        response = await self.obs.send_command("CreateInput", {
+        params = {
             "inputName": name,
             "inputKind": source_kind,
             "inputSettings": settings or {},
-            "sceneName": scene_name,
-        })
+        }
+        if scene_name:  # sceneName is optional; null is rejected by OBS
+            params["sceneName"] = scene_name
+        response = await self.obs.send_command("CreateInput", params)
         
         if response.success:
             self.sources[name] = Source(
                 name=name,
                 source_type=source_type,
-                source_id=response.data.get("inputUuid", ""),
+                source_id=(response.data or {}).get("inputUuid", ""),
                 settings=settings or {},
             )
             self._log.info(f"Source created: {name} ({source_type.value})")
@@ -147,6 +149,7 @@ class SourceManager:
     async def setup_spectator_feeds(self, num_feeds: int = 16) -> bool:
         """Setup spectator feed sources"""
         
+        results = []
         for i in range(1, num_feeds + 1):
             feed_name = f"Spectator Feed {i}"
             
@@ -156,13 +159,13 @@ class SourceManager:
                 "fps": 30,
             }
             
-            await self.create_source(feed_name, SourceType.VIDEO_CAPTURE, settings)
+            results.append(await self.create_source(feed_name, SourceType.VIDEO_CAPTURE, settings))
             
             if feed_name in self.sources:
                 self.sources[feed_name].feed_id = f"feed_{i:03d}"
         
-        self._log.info(f"Spectator feeds setup: {num_feeds}")
-        return True
+        self._log.info(f"Spectator feeds setup: {sum(results)}/{num_feeds}")
+        return all(results)
     
     async def assign_feed_to_team(self, feed_name: str, team_id: str) -> bool:
         """Assign a feed to a team"""
@@ -182,6 +185,7 @@ class SourceManager:
             ("Team Panel Overlay", "http://localhost:3000/overlays/teampanel", 300, 400),
         ]
         
+        results = []
         for name, url, width, height in overlay_configs:
             settings = {
                 "url": url,
@@ -190,10 +194,10 @@ class SourceManager:
                 "fps": 30,
             }
             
-            await self.create_source(name, SourceType.BROWSER, settings)
+            results.append(await self.create_source(name, SourceType.BROWSER, settings))
         
-        self._log.info(f"Browser overlays setup: {len(overlay_configs)}")
-        return True
+        self._log.info(f"Browser overlays setup: {sum(results)}/{len(overlay_configs)}")
+        return all(results)
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # HELPERS

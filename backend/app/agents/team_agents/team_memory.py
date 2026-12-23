@@ -81,6 +81,8 @@ class FightPattern:
     average_duration: float = 0.0
     third_party_tendency: float = 0.0
     clutch_success_rate: float = 0.0
+    fights_recorded: int = 0
+    clutch_fights_recorded: int = 0
 
 @dataclass
 class HeadToHead:
@@ -374,15 +376,19 @@ class TeamMemory(BaseAgent):
                           (p1.to_location[1] - p2.to_location[1]) ** 2) ** 0.5
                 
                 if from_dist < 500 and to_dist < 500:  # Similar routes
-                    merged_pattern.frequency += p2.frequency
+                    # Weight by the PRE-merge frequency: incrementing
+                    # first double-counted p2 in the denominator and
+                    # skewed both averages (Phase 45).
+                    old_frequency = merged_pattern.frequency
                     merged_pattern.average_speed = (
-                        merged_pattern.average_speed * merged_pattern.frequency +
+                        merged_pattern.average_speed * old_frequency +
                         p2.average_speed * p2.frequency
-                    ) / (merged_pattern.frequency + p2.frequency)
+                    ) / (old_frequency + p2.frequency)
                     merged_pattern.success_rate = (
-                        merged_pattern.success_rate * merged_pattern.frequency +
+                        merged_pattern.success_rate * old_frequency +
                         p2.success_rate * p2.frequency
-                    ) / (merged_pattern.frequency + p2.frequency)
+                    ) / (old_frequency + p2.frequency)
+                    merged_pattern.frequency = old_frequency + p2.frequency
                     merged_pattern.last_used = max(merged_pattern.last_used, p2.last_used)
                     used.add(j)
             
@@ -429,8 +435,11 @@ class TeamMemory(BaseAgent):
         """Record a fight for pattern learning"""
         fp = self.memory.fight_pattern
         
-        # Update engagement distance
-        n = self.memory.matches_analyzed or 1
+        # Running averages are over FIGHTS recorded, not matches:
+        # using matches_analyzed (0 until complete_match) made every
+        # fight before the first completed match overwrite the
+        # previous one instead of averaging (Phase 45).
+        n = fp.fights_recorded + 1
         fp.engagement_distance = (
             fp.engagement_distance * (n - 1) + engagement_distance
         ) / n
@@ -466,12 +475,16 @@ class TeamMemory(BaseAgent):
             fp.third_party_tendency * (n - 1) + (1 if was_third_party else 0)
         ) / n
         
-        # Update clutch success
+        # Update clutch success (averaged over clutch fights only)
         if was_clutch:
+            c = fp.clutch_fights_recorded + 1
             fp.clutch_success_rate = (
-                fp.clutch_success_rate * (n - 1) + (1 if won else 0)
-            ) / n
-        
+                fp.clutch_success_rate * (c - 1) + (1 if won else 0)
+            ) / c
+            fp.clutch_fights_recorded = c
+
+        fp.fights_recorded = n
+
         # Update head-to-head
         if enemy_team_id:
             self._update_head_to_head(enemy_team_id, won, duration)
@@ -536,7 +549,10 @@ class TeamMemory(BaseAgent):
             )
         
         pm = self.memory.player_memories[player_id]
-        n = pm.matches_analyzed or 1
+        # This update IS match number matches_analyzed+1; using
+        # `matches_analyzed or 1` overwrote the first match's
+        # averages with the second instead of averaging (Phase 45).
+        n = pm.matches_analyzed + 1
         
         # Update stats
         pm.total_kills += kills

@@ -140,6 +140,32 @@ migrations, 16 detectors / 10 wired, 34 page routes, 51 components,
 types, 14 anti-cheat checks, 5 notebooks). The guard test
 (`test_inventory_counts_match_remeasurement`) pins the new LOC /
 endpoints / tests constants.
+**Phase 45 recount (2026-12-23, working tree on HEAD `4ca5909`,
+uncommitted Phase 45 complete-read audit — 11 workers + 5 QA —
+inventory freeze, last code-touching batch):** the headline table
+below was re-measured on the working tree (method in the "How
+verified" column). LOC/endpoints are counted from the working-tree
+contents of tracked files (`git ls-files`), **not** `git archive
+HEAD` (the Phase 37 trap); the eight new Phase 45 test files
+(`test_phase45_a1_agents.py`, `test_phase45_a2_agents.py`,
+`test_phase45_b_broadcast.py`, `test_phase45_c1_services.py`,
+`test_phase45_c2_services.py`, `test_phase45_c3_vision.py`,
+`test_phase45_c4_ml.py`, `test_phase45_c5_api_core.py`) and the
+`docs/PHASE45_FINAL_LEDGER.md` placeholder were staged (`git add`,
+no commit) before counting so the counts match the final committed
+state. Changed counts: backend LOC 131,943 → 133,387 (+1,444 = the
+uncommitted `backend/app` diff), backend tests 3292 → 3516
+collected (+224 = the eight new Phase 45 test files; the two
+modified test files are net-zero), docs 58 → 59 (+1
+`PHASE45_FINAL_LEDGER.md`), frontend LOC 30,849 → 31,230 (+381).
+Everything else re-measured and verified unchanged (466 backend
+Python files, 212 endpoints = 210 HTTP + 2 WebSocket, 41 agents,
+34 tables = 30 explicit `__tablename__` + 4 auto-named, 15
+migrations, 16 detectors / 10 wired, 34 page routes, 51 components,
+16+9 graphics, 2 Piper voices, 5 commentary modes, 17 feed event
+types, 14 anti-cheat checks, 5 notebooks). The guard test
+(`test_inventory_counts_match_remeasurement`) pins the new LOC /
+endpoints / tests constants.
 **Correction note (Phase 38):** `docs/PHASE37_FINAL_LEDGER.md` §8
 ("VERIFIED UNCHANGED") was measured at `941a13b`, NOT at the Phase 37
 commit `8f3d33a` — the same failure mode as the Phase 36 fix-up (a
@@ -152,24 +178,24 @@ the correction lives here and in the Phase 38 ledger.
 
 | Metric | Count | How verified |
 |---|---|---|
-| Backend Python files (`backend/app/`) | 466 | `git ls-files backend/app` filtered to `*.py` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — 463 was the Phase 43 recount; +3 `env_utils.py`, `services/journal_scheduling.py`, `vision/feed_schemas.py`, staged before counting) |
-| Backend LOC (`backend/app/**/*.py`) | 131,943 | newline count (`wc -l` semantics) over the working-tree contents of tracked `backend/app/**/*.py` via `git ls-files` — NOT `git archive HEAD` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — 131,687 was the Phase 43 recount; +256 is the uncommitted Phase 44 `backend/app` diff, 682 added / 571 deleted, +145 lines in 3 new modules) |
-| Frontend TS/TSX LOC (app+components+lib) | 30,849 | `wc -l` over `frontend/{app,components,lib}/**/*.{ts,tsx}` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — 30,853 was the Phase 43 recount; −4) |
-| API endpoints | **212** (210 HTTP + 2 WebSocket) | AST count of `@router`/`@app` method decorators over tracked `backend/app/**/*.py` working-tree contents (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged). Grep gives 213 matches; the 213th is a FALSE POSITIVE — `@app.get("/items")` inside the `get_db()` docstring in `backend/app/db/base.py`, not a real route, so grep is disqualified for this count. |
-| Agent classes (BaseAgent subclasses) | **41** in 9 families; **6 production-executed, 35 dormant library** (orchestrator never started in production — see §2) | AST count of `class …(BaseAgent)` across tracked `backend/app/**/*.py` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged; dormancy qualifier added Phase 40, gate H-3) |
-| DB tables | **34** (30 explicit `__tablename__` + User/ApiKey/AuditLog/RevokedApiKey auto-named) | grep across `backend/app` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged; 30 unique `__tablename__` values + 4 auto-named model classes) |
-| Alembic migrations | **15 files** (001, 005–018) | `ls backend/alembic/versions/` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Vision detectors on disk | 16 modules; **10 wired live** | `vision/runtime.py` imports + docstring (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged; 18 `.py` files in `vision/detectors/` including `__init__.py` and `base_detector.py`, the base class, = 16 detector modules) |
-| Frontend page routes | **34** | `find frontend/app -name page.tsx` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Frontend component files | 51 | `find frontend/components -name '*.tsx'` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Graphics templates | **16 registered + 9 animated story graphics** | `components/graphics/registry.ts` TEMPLATES (16 ids) + `animated/*.tsx` (9); `templates/` holds 20 files (16 templates + 4 `_`-helpers, not registered); 35 files under `components/graphics/` in total (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Backend tests | **3292 collected** (pytest --collect-only; 0 collection errors with the dossier file ignored — see §9) | `pytest --collect-only -q -o addopts='' --ignore=tests/unit/test_dossier_pdf.py` from `backend/` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — 3205 was the Phase 43 recount; +87 net incl. 4 new Phase 44 test files) |
-| Docs | 58 top-level tracked `docs/*.md` | `git ls-files ":(glob)docs/*.md"` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — 57 was the Phase 43 recount; +1 `PHASE44_FINAL_LEDGER.md`, staged as a placeholder before the count was taken so the count matches the final committed state) |
-| Piper voices installed | 2 (Hindi `hi_IN-pratham-medium`, English `en_US-amy-medium`) | `.local-voices/` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Commentary modes | 5 | `audio/commentary_modes.py` `CommentaryMode` enum (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Feed event types (NormalizedEvent) | 17 | `feed_adapter/schemas.py` `FeedEventType` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
-| Anti-cheat checks registered | 14 (**3 live**, 11 disabled-with-reason) | `vision_intelligence/anti_cheat.py` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged; AST count `LIVE_CHECKS` = 3, `DISABLED_CHECKS` = 11) |
-| Training notebooks | 5 | `ls notebooks/*.ipynb` (Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — unchanged) |
+| Backend Python files (`backend/app/`) | 466 | `git ls-files backend/app` filtered to `*.py` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged from the Phase 44 recount; no new `backend/app` modules in Phase 45) |
+| Backend LOC (`backend/app/**/*.py`) | 133,387 | newline count (`wc -l` semantics) over the working-tree contents of tracked `backend/app/**/*.py` via `git ls-files` — NOT `git archive HEAD` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — 131,943 was the Phase 44 recount; +1,444 is the uncommitted Phase 45 `backend/app` diff) |
+| Frontend TS/TSX LOC (app+components+lib) | 31,230 | `wc -l` over `frontend/{app,components,lib}/**/*.{ts,tsx}` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — 30,849 was the Phase 44 recount; +381) |
+| API endpoints | **212** (210 HTTP + 2 WebSocket) | AST count of `@router`/`@app` method decorators over tracked `backend/app/**/*.py` working-tree contents (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged, AST re-counted). Grep gives 213 matches; the 213th is a FALSE POSITIVE — `@app.get("/items")` inside the `get_db()` docstring in `backend/app/db/base.py`, not a real route, so grep is disqualified for this count. |
+| Agent classes (BaseAgent subclasses) | **41** in 9 families; **6 production-executed, 35 dormant library** (orchestrator never started in production — see §2) | AST count of `class …(BaseAgent)` across tracked `backend/app/**/*.py` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged; dormancy qualifier added Phase 40, gate H-3) |
+| DB tables | **34** (30 explicit `__tablename__` + User/ApiKey/AuditLog/RevokedApiKey auto-named) | grep across `backend/app` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged; 30 unique `__tablename__` values + 4 auto-named model classes) |
+| Alembic migrations | **15 files** (001, 005–018) | `ls backend/alembic/versions/` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Vision detectors on disk | 16 modules; **10 wired live** | `vision/runtime.py` imports + docstring (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged; 18 `.py` files in `vision/detectors/` including `__init__.py` and `base_detector.py`, the base class, = 16 detector modules) |
+| Frontend page routes | **34** | `find frontend/app -name page.tsx` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Frontend component files | 51 | `find frontend/components -name '*.tsx'` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Graphics templates | **16 registered + 9 animated story graphics** | `components/graphics/registry.ts` TEMPLATES (16 ids) + `animated/*.tsx` (9); `templates/` holds 20 files (16 templates + 4 `_`-helpers, not registered); 35 files under `components/graphics/` in total (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Backend tests | **3516 collected** (pytest --collect-only; 0 collection errors with the dossier file ignored — see §9) | `pytest --collect-only -q -o addopts='' --ignore=tests/unit/test_dossier_pdf.py` from `backend/` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — 3292 was the Phase 44 recount; +224 = the eight new Phase 45 test files, modified test files net-zero) |
+| Docs | 59 top-level tracked `docs/*.md` | `git ls-files ":(glob)docs/*.md"` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — 58 was the Phase 44 recount; +1 `PHASE45_FINAL_LEDGER.md`, staged as a placeholder before the count was taken so the count matches the final committed state) |
+| Piper voices installed | 2 (Hindi `hi_IN-pratham-medium`, English `en_US-amy-medium`) | `.local-voices/` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Commentary modes | 5 | `audio/commentary_modes.py` `CommentaryMode` enum (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Feed event types (NormalizedEvent) | 17 | `feed_adapter/schemas.py` `FeedEventType` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
+| Anti-cheat checks registered | 14 (**3 live**, 11 disabled-with-reason) | `vision_intelligence/anti_cheat.py` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged; AST count `LIVE_CHECKS` = 3, `DISABLED_CHECKS` = 11) |
+| Training notebooks | 5 | `ls notebooks/*.ipynb` (Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — unchanged) |
 
 ---
 
@@ -372,13 +398,13 @@ files (`_hooks.ts`, `animated.css`, `index.ts`, `types.ts`); `registry.ts` +
 
 ## 9. Tests & docs & infra
 
-- **Tests:** Phase 44 recount (2026-12-23, working tree on HEAD `367f622`): `pytest --collect-only -q -o addopts='' --ignore=tests/unit/test_dossier_pdf.py` from `backend/` = **3292 tests collected, 0 collection errors**. The dossier file is ignored for count comparability with earlier recounts; in the Phase 40 test venv (`~/.venvs/aegis-test`) `fpdf2` 2.9.0 IS installed (it is a declared dependency), the file collects 12 tests and they pass — see `docs/PHASE40_FINAL_LEDGER.md` §2. 3205 was the Phase 43 recount; +87 net including the four new Phase 44 test files (`test_phase44_batchA_dead_code_guard.py`, `test_phase44_batchB_live_path.py`, `test_phase44_batchC_quality.py`, `test_phase44_batchD_coverage.py`). The 2 real-Redis proof tests collect but skip in a default run without `AEGIS_REDIS_SERVER_BIN` (see `docs/REDIS_RIG_PROOF.md`). Full-run outcome counts will differ from the collected count by the module-level `fakeredis` collection skip (see the guard test in `test_phase36_w5_low_backlog.py`, L-9 note). The guard test pins this number as a literal only — it does not run `--collect-only` itself (recursive, env-dependent, slow); a true check belongs in a CI/collect step.
-- **Docs (58 top-level tracked `docs/*.md`, Phase 44 recount 2026-12-23, working tree on HEAD `367f622` — includes the planned `PHASE44_FINAL_LEDGER.md`, staged as a placeholder before the count was taken):** VISUAL_BROADCAST_BIBLE, PRD_GAP_ANALYSIS, PHASE22_FINAL_LEDGER,
+- **Tests:** Phase 45 recount (2026-12-23, working tree on HEAD `4ca5909`): `pytest --collect-only -q -o addopts='' --ignore=tests/unit/test_dossier_pdf.py` from `backend/` = **3516 tests collected, 0 collection errors**. The dossier file is ignored for count comparability with earlier recounts; in the Phase 40 test venv (`~/.venvs/aegis-test`) `fpdf2` 2.9.0 IS installed (it is a declared dependency), the file collects 12 tests and they pass — see `docs/PHASE40_FINAL_LEDGER.md` §2. 3292 was the Phase 44 recount; +224 from the eight new Phase 45 test files (`test_phase45_a1_agents.py`, `test_phase45_a2_agents.py`, `test_phase45_b_broadcast.py`, `test_phase45_c1_services.py`, `test_phase45_c2_services.py`, `test_phase45_c3_vision.py`, `test_phase45_c4_ml.py`, `test_phase45_c5_api_core.py`); the two modified test files are net-zero. The 2 real-Redis proof tests collect but skip in a default run without `AEGIS_REDIS_SERVER_BIN` (see `docs/REDIS_RIG_PROOF.md`). Full-run outcome counts will differ from the collected count by the module-level `fakeredis` collection skip (see the guard test in `test_phase36_w5_low_backlog.py`, L-9 note). The guard test pins this number as a literal only — it does not run `--collect-only` itself (recursive, env-dependent, slow); a true check belongs in a CI/collect step.
+- **Docs (59 top-level tracked `docs/*.md`, Phase 45 recount 2026-12-23, working tree on HEAD `4ca5909` — includes the planned `PHASE45_FINAL_LEDGER.md`, staged as a placeholder before the count was taken):** VISUAL_BROADCAST_BIBLE, PRD_GAP_ANALYSIS, PHASE22_FINAL_LEDGER,
   PHASE31_FINAL_LEDGER, PHASE32_FINAL_LEDGER, PHASE33_FINAL_LEDGER,
   PHASE34_FINAL_LEDGER, PHASE35_FINAL_LEDGER, PHASE36_FINAL_LEDGER,
   PHASE37_FINAL_LEDGER, PHASE38_FINAL_LEDGER, PHASE39_FINAL_LEDGER,
   PHASE40_FINAL_LEDGER, PHASE41_FINAL_LEDGER, PHASE42_FINAL_LEDGER,
-  PHASE43_FINAL_LEDGER, PHASE44_FINAL_LEDGER,
+  PHASE43_FINAL_LEDGER, PHASE44_FINAL_LEDGER, PHASE45_FINAL_LEDGER,
   REDIS_RIG_PROOF,
   API_KEY_REVOCATION_RUNBOOK,
   BETTER_THAN_KRAFTON, BGMI_TERMS_AZ, BGMI_EXPERT_PROMPTS, AI_STORYTELLER,

@@ -286,13 +286,18 @@ class CinematicController(BaseAgent):
     def get_current_camera_state(self) -> Dict[str, Any]:
         """Get current camera state for OBS"""
         
-        # Calculate transition progress
+        # Calculate transition progress. A zero-duration transition
+        # (hard CUT, Bible §3.2) is complete immediately — leaving
+        # progress at 0 interpolated forever from the PREVIOUS camera
+        # and the cut target never appeared (Phase 45).
         if self.camera.transition_duration > 0:
             elapsed = time.time() - self.camera.transition_start
             self.camera.transition_progress = min(
                 1.0,
-                elapsed / self.camera.transition_duration,
+                max(0.0, elapsed / self.camera.transition_duration),
             )
+        else:
+            self.camera.transition_progress = 1.0
         
         # Interpolate if in transition
         if (self.previous_camera and 

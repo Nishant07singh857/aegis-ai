@@ -153,6 +153,8 @@ class ModelEnsemble:
     
     def update_accuracy(self, name: str, accuracy: float) -> None:
         """Update model accuracy tracking"""
+        if name not in self.models:
+            return  # no orphan accuracy/weight entries for unknown models
         self.model_accuracy[name] = accuracy
         
         # Auto-adjust weight based on accuracy
@@ -181,7 +183,7 @@ class ModelEnsemble:
         
         if len(self.models) < self.config.min_models_required:
             self._log.warning(f"Not enough models: {len(self.models)}")
-            return self._fallback_prediction(features)
+            return self._fallback_prediction(features, predict_fn)
         
         start_time = time.time()
         self._total_predictions += 1
@@ -225,7 +227,7 @@ class ModelEnsemble:
                 self._log.error(f"Model {name} prediction failed: {scrub_db_error_text(e)}")
         
         if not model_predictions:
-            return self._fallback_prediction(features)
+            return self._fallback_prediction(features, predict_fn)
         
         # Combine predictions
         if self.config.method == EnsembleMethod.WEIGHTED_AVERAGE:
@@ -233,7 +235,13 @@ class ModelEnsemble:
         elif self.config.method == EnsembleMethod.VOTING:
             combined = self._voting(model_predictions, features)
         else:
-            combined = self._weighted_average(model_predictions, features)
+            # STACKING/BOOSTING/BAGGING are not implemented; silently
+            # doing a weighted average while reporting the configured
+            # method would be a fabricated result.
+            raise ValueError(
+                f"ensemble method {self.config.method.value!r} is not implemented; "
+                "use weighted_average or voting"
+            )
         
         # Calculate agreement
         agreement = self._calculate_agreement(model_predictions)
@@ -270,7 +278,7 @@ class ModelEnsemble:
         ) / total_weight
         
         # If classification with probabilities
-        if predictions[0].probabilities:
+        if any(p.probabilities for p in predictions):  # any model, not just first
             all_probs = defaultdict(float)
             
             for p in predictions:
@@ -293,7 +301,17 @@ class ModelEnsemble:
                 "probabilities": dict(all_probs),
             }
         
-        # Regression or simple prediction
+        # Regression: actually take the weighted average of numeric
+        # predictions (this used to return the first model's prediction
+        # while calling itself a weighted average).
+        numeric = [(p.prediction, p.weight) for p in predictions
+                   if isinstance(p.prediction, (int, float))
+                   and not isinstance(p.prediction, bool)]
+        if len(numeric) == len(predictions) and numeric:
+            return {
+                "prediction": sum(v * w for v, w in numeric) / total_weight,
+                "confidence": avg_confidence,
+            }
         return {
             "prediction": predictions[0].prediction,
             "confidence": avg_confidence,
@@ -341,7 +359,7 @@ class ModelEnsemble:
         
         return most_common_count / len(predictions)
     
-    def _fallback_prediction(self, features: Any) -> EnsemblePrediction:
+    def _fallback_prediction(self, features: Any, predict_fn: str = "predict") -> EnsemblePrediction:
         """Fallback when not enough models"""
         
         if self.models and self.config.fallback_to_best:
@@ -352,7 +370,9 @@ class ModelEnsemble:
             )
             
             try:
-                pred = best_model[1](features)
+                model_obj = best_model[1]
+                pred = (getattr(model_obj, predict_fn)(features)
+                        if hasattr(model_obj, predict_fn) else model_obj(features))
                 
                 return EnsemblePrediction(
                     prediction=pred,
@@ -412,9 +432,10 @@ class ModelEnsemble:
     
     def get_best_model(self) -> Optional[str]:
         """Get name of best performing model"""
-        if not self.model_accuracy:
+        registered = {n: a for n, a in self.model_accuracy.items() if n in self.models}
+        if not registered:
             return None
-        return max(self.model_accuracy, key=self.model_accuracy.get)
+        return max(registered, key=registered.get)
     
     def get_stats(self) -> Dict[str, Any]:
         """Get ensemble statistics"""

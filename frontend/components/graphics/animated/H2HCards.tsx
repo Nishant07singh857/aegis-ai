@@ -172,6 +172,10 @@ function H2HCardsView({
   const data = story.data;
   const a = data.player_a;
   const b = data.player_b;
+  // Hooks unconditionally (minimal template + waiting state must not
+  // change the hook count between renders).
+  const fa = useCountUp(a?.finishes, 1000);
+  const fb = useCountUp(b?.finishes, 1000);
 
   if (!a?.name || !b?.name)
     return <WaitingFeed what="HEAD-TO-HEAD FEED" />;
@@ -198,8 +202,6 @@ function H2HCardsView({
   );
 
   if (tpl === 'minimal') {
-    const fa = useCountUp(a.finishes, 1000);
-    const fb = useCountUp(b.finishes, 1000);
     return (
       <div
         className={`w-full max-w-xl rounded-xl border border-white/10 bg-[#0a0e14]/95 px-5 py-4 shadow-xl ${className}`}

@@ -102,13 +102,17 @@ def compute_mvp_score_from_stats(stats: Dict[str, Any]) -> float:
     revives|revives_performed, survival_seconds|survived_time_seconds|
     survival_time, clutches|clutch_wins, headshots.
     """
-    damage = stats.get("damage", stats.get("damage_dealt"))
-    revives = stats.get("revives", stats.get("revives_performed"))
-    survival = stats.get(
-        "survival_seconds",
-        stats.get("survived_time_seconds", stats.get("survival_time")),
-    )
-    kills = stats.get("kills", stats.get("finishes"))
+    # Explicit None means "not delivered" — fall through to the alias
+    # instead of shadowing it (dict.get default only fires on absence).
+    def _alias(*keys):
+        for k in keys:
+            if stats.get(k) is not None:
+                return stats.get(k)
+        return None
+    damage = _alias("damage", "damage_dealt")
+    revives = _alias("revives", "revives_performed")
+    survival = _alias("survival_seconds", "survived_time_seconds", "survival_time")
+    kills = _alias("kills", "finishes")
     return compute_mvp_score(
         kills=kills,
         damage=damage,
@@ -278,16 +282,16 @@ class MVPCalculator(BaseAgent):
         """
 
         # Extract stats with the canonical alias handling.
-        kills = int(_num(player.get("kills", player.get("finishes"))))
+        kills = int(_num(player.get("kills") if player.get("kills") is not None else player.get("finishes")))
         knocks = int(_num(player.get("knocks")))
         assists = int(_num(player.get("assists")))
-        raw_damage = player.get("damage", player.get("damage_dealt"))
+        raw_damage = player.get("damage") if player.get("damage") is not None else player.get("damage_dealt")
         damage: Optional[int] = (
             int(_num(raw_damage)) if raw_damage is not None else None
         )
         headshots = int(_num(player.get("headshots")))
         revives = int(
-            _num(player.get("revives", player.get("revives_performed")))
+            _num(player.get("revives") if player.get("revives") is not None else player.get("revives_performed"))
         )
         healing = int(_num(player.get("healing")))
         survival_time = _num(
@@ -375,8 +379,9 @@ class MVPCalculator(BaseAgent):
         best_fragger = max(
             results, key=lambda r: (r.kills, r.damage or 0)
         )
-        best_fragger.awards.append(MVPCategory.BEST_FRAGGER)
-        best_fragger.category_ranks[MVPCategory.BEST_FRAGGER] = 1
+        if best_fragger.kills > 0:
+            best_fragger.awards.append(MVPCategory.BEST_FRAGGER)
+            best_fragger.category_ranks[MVPCategory.BEST_FRAGGER] = 1
 
         # Best Support (most revives)
         best_support = max(results, key=lambda r: r.revives)
@@ -453,7 +458,7 @@ class MVPCalculator(BaseAgent):
                 "damage": m.damage,
                 "awards": [a.value for a in m.awards],
             }
-            for i, m in enumerate(sorted_mvps[:limit])
+            for i, m in enumerate(sorted_mvps[:limit] if limit > 0 else [])
         ]
 
     def get_match_mvp(self, match_id: str) -> Optional[Dict[str, Any]]:
@@ -482,6 +487,7 @@ class MVPCalculator(BaseAgent):
     def reset(self) -> None:
         """Reset calculator"""
         self.tournament_mvps.clear()
+        self.player_averages.clear()
         self._log.info("MVP calculator reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

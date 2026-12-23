@@ -320,7 +320,7 @@ class VisionIntelligenceService:
             await self._after_signals(match_id)
         except Exception as exc:
             self.stats.handler_errors += 1
-            self._last_error = str(exc)[:300]
+            self._last_error = scrub_db_error_text(exc)[:300]
             logger.error(
                 "vision_intelligence_handler_error",
                 event_type=event_type,
@@ -1327,7 +1327,9 @@ class VisionIntelligenceService:
     ) -> None:
         killer = data.get("killer") or data.get("killer_id") or ""
         killer_team = data.get("killerTeam") or data.get("killer_team_id")
-        if killer and killer != "Unknown":
+        # Kill-rate anti-cheat counts KILLS only (Phase 45): a knock
+        # is not an elimination and must not inflate the rate.
+        if kind == "kill" and killer and killer != "Unknown":
             await self._raise_flags(
                 self.anti_cheat.on_kill(
                     str(killer),

@@ -92,6 +92,8 @@ class OBSClient:
         # Command handling
         self._request_id = 0
         self._pending_requests: Dict[str, asyncio.Future] = {}
+        self._command_lock = asyncio.Lock()
+        self._timed_out_ids = set()
         self._command_queue: asyncio.Queue = asyncio.Queue()
         
         # Event handling
@@ -139,10 +141,13 @@ class OBSClient:
                 ping_timeout=5.0,
             )
             
-            # Authenticate if password set
+            # obs-websocket v5 handshake is mandatory with or without a
+            # password: read Hello, send Identify, await Identified.
+            # (Previously the no-password path skipped it entirely and
+            # OBS closed the socket / never answered commands.)
             if self.config.password:
                 self.state = ConnectionState.AUTHENTICATING
-                await self._authenticate()
+            await self._authenticate()
             
             self.state = ConnectionState.CONNECTED
             
@@ -200,6 +205,16 @@ class OBSClient:
             auth_data = hello_data.get("d", {})
             challenge = auth_data.get("authentication", {}).get("challenge", "")
             salt = auth_data.get("authentication", {}).get("salt", "")
+            if not challenge:
+                # No auth required by server: plain Identify.
+                await self._ws.send(json.dumps({"op": 1, "d": {
+                    "rpcVersion": 1,
+                    "eventSubscriptions": 33 if self.config.subscribe_to_events else 0,
+                }}))
+                response_data = json.loads(await self._ws.recv())
+                if response_data.get("op") != 2:
+                    raise RuntimeError("OBS Identify failed")
+                return
             
             # Create auth string
             secret = base64.b64encode(
@@ -242,25 +257,25 @@ class OBSClient:
             # Get current scene
             response = await self.send_command("GetCurrentProgramScene")
             if response.success:
-                self.current_scene = response.data.get("sceneName", "")
+                self.current_scene = (response.data or {}).get("sceneName", "")
             
             # Get scene list
             response = await self.send_command("GetSceneList")
             if response.success:
                 self.scene_list = [
                     s.get("sceneName", "")
-                    for s in response.data.get("scenes", [])
+                    for s in (response.data or {}).get("scenes", [])
                 ]
             
             # Get streaming status
             response = await self.send_command("GetStreamStatus")
             if response.success:
-                self.streaming = response.data.get("outputActive", False)
+                self.streaming = (response.data or {}).get("outputActive", False)
             
             # Get recording status
             response = await self.send_command("GetRecordStatus")
             if response.success:
-                self.recording = response.data.get("outputActive", False)
+                self.recording = (response.data or {}).get("outputActive", False)
             
             self._log.info(f"State synced: scene={self.current_scene}, "
                           f"streaming={self.streaming}, recording={self.recording}")
@@ -305,59 +320,74 @@ class OBSClient:
             },
         }
         
-        try:
-            start_time = time.time()
-            
-            # Send command
-            await self._ws.send(json.dumps(message))
-            self._commands_sent += 1
-            
-            # Wait for response
-            timeout_val = timeout or self.config.command_timeout
-            
+        # Serialize commands: one socket, one reader. Concurrent callers
+        # would otherwise steal each other's responses.
+        async with self._command_lock:
             try:
-                response = await asyncio.wait_for(
-                    self._ws.recv(), timeout=timeout_val
-                )
-                
-                latency = (time.time() - start_time) * 1000
-                response_data = json.loads(response)
-                
-                if response_data.get("op") == 7:  # RequestResponse
-                    data = response_data.get("d", {})
-                    status = data.get("requestStatus", {})
-                    
-                    if status.get("result", False):
-                        return OBSResponse(
-                            success=True,
-                            data=status.get("responseData", {}),
-                            request_id=request_id,
-                            latency_ms=round(latency, 2),
-                        )
-                    else:
+                start_time = time.time()
+                await self._ws.send(json.dumps(message))
+                self._commands_sent += 1
+                timeout_val = timeout or self.config.command_timeout
+                deadline = start_time + timeout_val
+                while True:
+                    remaining = deadline - time.time()
+                    if remaining <= 0:
+                        self._timed_out_ids.add(request_id)
                         self._commands_failed += 1
                         return OBSResponse(
                             success=False,
-                            error=status.get("comment", "Unknown error"),
+                            error=f"Command timed out after {timeout_val}s",
                             request_id=request_id,
                         )
-                
-            except asyncio.TimeoutError:
+                    try:
+                        response = await asyncio.wait_for(
+                            self._ws.recv(), timeout=remaining
+                        )
+                    except asyncio.TimeoutError:
+                        self._timed_out_ids.add(request_id)
+                        self._commands_failed += 1
+                        return OBSResponse(
+                            success=False,
+                            error=f"Command timed out after {timeout_val}s",
+                            request_id=request_id,
+                        )
+                    response_data = json.loads(response)
+                    op = response_data.get("op")
+                    if op == 5:  # Event frame interleaved with responses
+                        await self._handle_event(response_data.get("d", {}))
+                        continue
+                    if op != 7:
+                        continue
+                    data = response_data.get("d", {})
+                    if data.get("requestId") in self._timed_out_ids:
+                        self._timed_out_ids.discard(data.get("requestId"))
+                        continue  # stale response from a timed-out command
+                    latency = (time.time() - start_time) * 1000
+                    status = data.get("requestStatus", {})
+                    if status.get("result", False):
+                        return OBSResponse(
+                            success=True,
+                            # v5: responseData is a sibling of
+                            # requestStatus, not nested inside it.
+                            data=(data.get("responseData")
+                                  or status.get("responseData") or {}),
+                            request_id=request_id,
+                            latency_ms=round(latency, 2),
+                        )
+                    self._commands_failed += 1
+                    return OBSResponse(
+                        success=False,
+                        error=status.get("comment", "Unknown error"),
+                        request_id=request_id,
+                    )
+            except Exception as e:
                 self._commands_failed += 1
                 return OBSResponse(
                     success=False,
-                    error=f"Command timed out after {timeout_val}s",
+                    error=scrub_db_error_text(e),
                     request_id=request_id,
                 )
-                
-        except Exception as e:
-            self._commands_failed += 1
-            return OBSResponse(
-                success=False,
-                error=scrub_db_error_text(e),
-                request_id=request_id,
-            )
-    
+
     async def queue_command(self, command: str, params: Optional[Dict[str, Any]] = None) -> None:
         """Queue a command for batch execution"""
         await self._command_queue.put((command, params))
@@ -422,10 +452,20 @@ class OBSClient:
         return response.success
     
     async def set_source_visibility(self, scene: str, source: str, visible: bool) -> bool:
-        """Set source visibility in a scene"""
+        """Set source visibility in a scene (resolves name -> sceneItemId;
+        SetSceneItemEnabled requires the integer id, not the name)."""
+        lookup = await self.send_command("GetSceneItemId", {
+            "sceneName": scene,
+            "sourceName": source,
+        })
+        if not lookup.success:
+            return False
+        item_id = (lookup.data or {}).get("sceneItemId")
+        if item_id is None:
+            return False
         response = await self.send_command("SetSceneItemEnabled", {
             "sceneName": scene,
-            "sceneItemId": source,
+            "sceneItemId": item_id,
             "sceneItemEnabled": visible,
         })
         return response.success

@@ -85,9 +85,11 @@ def match_name_to_roster(
     if len(ocr_norm) < 3:
         return None
     norms = [_normalize_name(name) for _pid, name in roster]
-    for i, rn in enumerate(norms):
-        if rn and rn == ocr_norm:
-            return i
+    exact = [i for i, rn in enumerate(norms) if rn and rn == ocr_norm]
+    if len(exact) == 1:
+        return exact[0]
+    if len(exact) > 1:
+        return None  # duplicate roster names: ambiguous, never guess
     hits = [
         i for i, rn in enumerate(norms)
         if rn and (rn in ocr_norm or ocr_norm in rn)
@@ -207,6 +209,11 @@ class POVStateTracker:
         if prev is not None:
             prev_ts, prev_hp = prev
             dt = ts - prev_ts
+            if dt <= 0:
+                # Out-of-order/stale sample: do not rewrite history
+                # (Phase 45) — the next in-order sample slopes from
+                # the newest sample actually seen.
+                return None
             if dt > 1e-6:
                 velocity = round((hp - prev_hp) / dt, 4)
         self._last_hp[index] = (ts, hp)

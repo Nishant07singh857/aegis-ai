@@ -474,6 +474,17 @@ class POVTapExecutor:
         taps_sent = 0
         last_read: Optional[int] = None
         for attempt in (1, 2):
+            if not self.control.allows(slot_number):
+                # Kill-switch flipped during resolver/frame awaits or
+                # the first verify window: no (further) tap (Phase 45 QA).
+                return _result(
+                    STATUS_BLOCKED_KILL_SWITCH,
+                    taps_sent,
+                    last_read,
+                    "blocked by pilot kill-switch before tap; "
+                    "no further tap sent",
+                    calibrated=calibrated,
+                )
             taps_sent += 1
             try:
                 await _maybe_await(self.adb.tap(serial, x, y))
@@ -483,7 +494,7 @@ class POVTapExecutor:
                     taps_sent,
                     last_read,
                     f"adb tap failed on attempt {attempt}: "
-                    f"{str(exc)[:160]}; staying",
+                    f"{scrub_db_error_text(exc)[:160]}; staying",
                     calibrated=calibrated,
                 )
             verified_index, matched = await self._verify_window(

@@ -46,7 +46,7 @@ instead of clobbering one shared key.
 | `NODE_ROLES` | `api,ai-worker` | Roles this node serves. Valid: `api`, `ai-worker`, `streamer`. Unknown values are dropped with a warning. |
 | `NODE_ID` | uuid4 hex / process | Stable node identity override. |
 | `REDIS_URL` | `redis://localhost:6379/0` | **Must be identical on every node** — this is what makes it one cluster. |
-| `DATABASE_URL` | `postgresql+asyncpg://…` | Should also be shared (same match state everywhere). |
+| `DATABASE_URL` | *(empty — no built-in default; required in production)* | **Must be identical on every node** (same match state everywhere), e.g. `postgresql+asyncpg://user:pass@host:5432/aegis`. |
 | `GIT_SHA` / `AEGIS_VERSION` | — | Optional; shown as the node `version`. |
 
 ---
@@ -84,7 +84,8 @@ Point the frontend at either node (`NEXT_PUBLIC_API_URL=http://<machine-a-ip>:80
 operator *what each box is for* and gate nothing. The honest split:
 
 - `api` nodes serve the REST/WS control plane (put a reverse proxy like the
-  bundled nginx in front, round-robin across them).
+  reverse proxy in front, round-robin across them —
+  `infrastructure/docker/nginx/` is a reference config, not wired in).
 - `ai-worker` nodes are where you run the heavy agent loops; add machines
   with GPUs here.
 - `streamer` nodes are the encoding boxes (pair with the automated streamer

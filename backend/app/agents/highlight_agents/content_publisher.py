@@ -144,7 +144,7 @@ class ContentPublisher(BaseAgent):
             
             # Create job
             job = PublishJob(
-                job_id=f"pub_{int(time.time())}_{platform.value}_{clip_id[:8]}",
+                job_id=f"pub_{int(time.time()*1000)}_{platform.value}_{clip_id[:8]}_{__import__('uuid').uuid4().hex[:8]}",
                 clip_id=clip_id,
                 platform=platform,
                 title=self._format_title(clip_data, platform),
@@ -213,7 +213,8 @@ class ContentPublisher(BaseAgent):
         
         limits = self.platform_limits.get(platform, {})
         duration = clip_data.get("duration_seconds", 60)
-        
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) or duration < 0:
+            return False
         if duration > limits.get("max_duration", 60):
             return False
         
@@ -286,8 +287,14 @@ class ContentPublisher(BaseAgent):
         
         extra_tags = platform_tags.get(platform, [])
         
-        # Combine and limit
-        all_tags = list(set(hashtags + extra_tags))
+        # Combine preserving order (set() made order nondeterministic
+        # and dropped the caller's intended leading tags).
+        if isinstance(hashtags, str):
+            hashtags = [hashtags]
+        seen = set(); all_tags = []
+        for tag in list(hashtags or []) + extra_tags:
+            if tag not in seen:
+                seen.add(tag); all_tags.append(tag)
         return all_tags[:max_tags]
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -327,6 +334,8 @@ class ContentPublisher(BaseAgent):
         """Reset content publisher"""
         self.jobs.clear()
         self.publish_queue.clear()
+        for stats in self.publish_stats.values():
+            for k in stats: stats[k] = 0
         self._log.info("Content publisher reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

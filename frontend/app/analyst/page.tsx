@@ -75,11 +75,26 @@ function AnalystHomeInner() {
           token: token ?? undefined,
         });
         const { data, meta } = unwrapEnvelope<unknown>(json, null);
-        const count = Array.isArray(data)
-          ? data.length
-          : data === null || data === undefined
-            ? 0
-            : 1;
+        // Drops/zones payloads are objects ({events,…} / {phases,…});
+        // fights carry meta.total (default page is 100). Counting any
+        // object as 1 made "Zones ingested" permanently 1.
+        const metaTotal = (meta as { total?: unknown } | null)?.total;
+        const nested = data as
+          | { phases?: unknown; events?: unknown }
+          | null
+          | undefined;
+        const count =
+          typeof metaTotal === "number"
+            ? metaTotal
+            : Array.isArray(data)
+              ? data.length
+              : Array.isArray(nested?.phases)
+                ? nested.phases.length
+                : Array.isArray(nested?.events)
+                  ? nested.events.length
+                  : data === null || data === undefined
+                    ? 0
+                    : 1;
         return {
           path,
           label,

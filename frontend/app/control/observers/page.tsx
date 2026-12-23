@@ -170,6 +170,7 @@ function ObserversInner() {
 
   const [slots, setSlots] = useState<ObserverSlot[] | null>(null);
   const [teams, setTeams] = useState<TeamSummary[]>([]);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -203,14 +204,16 @@ function ObserversInner() {
   const loadTeams = useCallback(async () => {
     if (!token) return;
     try {
-      const res = await apiFetch<TeamsResponse>("/api/v1/teams", { token });
+      const res = await apiFetch<TeamsResponse>("/api/v1/teams?limit=500", { token });
       setTeams((res.data ?? []).slice().sort((a, b) =>
         a.name.localeCompare(b.name),
       ));
-    } catch {
-      // Teams are needed for assignment but slot state must still render;
-      // the empty dropdown honestly shows there is nothing to assign.
+      setTeamsError(null);
+    } catch (e) {
       setTeams([]);
+      setTeamsError(
+        `Could not load teams for assignment: ${actionErrorMessage(e)}`
+      );
     }
   }, [token]);
 
@@ -289,6 +292,12 @@ function ObserversInner() {
                 void loadTeams();
               }}
             />
+          </div>
+        )}
+
+        {teamsError && (
+          <div className="mb-4">
+            <ErrorState message={teamsError} onRetry={() => void loadTeams()} />
           </div>
         )}
 

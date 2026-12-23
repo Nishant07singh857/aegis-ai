@@ -239,7 +239,7 @@ class FightService:
         team_names = {tid: (teams[tid].name if tid in teams else tid) for tid in (f.team_ids or [])}
 
         team_outs: list[FightTeamOut] = []
-        for tid in f.team_ids or []:
+        for team_index, tid in enumerate(f.team_ids or []):
             plist = [
                 FightPlayerOut(
                     player_id=pid,
@@ -255,9 +255,12 @@ class FightService:
             # players listed on the fight but unknown to the players table
             # still appear (honest: ign falls back to the raw id).
             known = {p.player_id for p in plist}
-            for pid in (f.player_ids or []):
-                if pid not in known and pid not in players:
-                    plist.append(FightPlayerOut(player_id=pid, ign=pid))
+            # Unknown players have no known team: list them once (under
+            # the first team) instead of duplicating under every team.
+            if team_index == 0:
+                for pid in (f.player_ids or []):
+                    if pid not in known and pid not in players:
+                        plist.append(FightPlayerOut(player_id=pid, ign=pid))
             team_outs.append(
                 FightTeamOut(
                     team_id=tid,

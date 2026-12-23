@@ -133,7 +133,7 @@ function SpotterInner() {
     setTeamsLoading(true);
     setTeamsError(null);
     try {
-      const res = await apiFetch<TeamsResponse>("/api/v1/teams", { token });
+      const res = await apiFetch<TeamsResponse>("/api/v1/teams?limit=500", { token });
       setTeams(res.data ?? []);
     } catch (e) {
       setTeams(null);
@@ -322,7 +322,7 @@ function SpotterInner() {
               Live event logging · real feed
             </p>
           </div>
-          <Badge tone="cyan">{role === "admin" ? "Admin" : "Operator"}</Badge>
+          <Badge tone="cyan">{role ? role.charAt(0).toUpperCase() + role.slice(1) : "Spotter"}</Badge>
         </div>
 
         {/* quick buttons */}

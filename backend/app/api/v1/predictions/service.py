@@ -38,6 +38,13 @@ logger = structlog.get_logger("aegis.api.predictions")
 #: 30s poll for a bonus that barely moves.
 H2H_TOP_N = 6
 
+#: Process-wide previous-snapshot store: match_id -> {team_id: prob}.
+#: The router constructs a NEW PredictionService per request, so an
+#: instance attribute would always be empty and delta always None.
+#: Capped so finished matches cannot grow it without bound.
+_PREVIOUS_SNAPSHOTS: Dict[str, Dict[str, float]] = {}
+_MAX_SNAPSHOT_MATCHES = 64
+
 
 class PredictionService:
     def __init__(self, db: Optional[AsyncSession] = None, provider: Any = None):
@@ -50,8 +57,8 @@ class PredictionService:
             self.provider = DBStoryDataProvider(db)
         else:
             self.provider = None
-        #: match_id -> {team_id: win_probability} of the previous snapshot
-        self._previous: Dict[str, Dict[str, float]] = {}
+        #: Shared across instances (see _PREVIOUS_SNAPSHOTS).
+        self._previous = _PREVIOUS_SNAPSHOTS
 
     async def win_probability(
         self, match_id: str
@@ -123,6 +130,8 @@ class PredictionService:
 
         attach_deltas(scored, self._previous.get(match_id))
         self._previous[match_id] = snapshot_map(scored)
+        while len(self._previous) > _MAX_SNAPSHOT_MATCHES:
+            self._previous.pop(next(iter(self._previous)))
 
         return {
             "match_id": match_id,

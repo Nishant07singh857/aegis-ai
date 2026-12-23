@@ -14,7 +14,13 @@ interface CommentaryLine {
 }
 
 interface Highlight {
-  [k: string]: unknown;
+  moment_id?: string;
+  kind?: string;
+  score?: number;
+  reason?: string;
+  player?: string | null;
+  team?: string | null;
+  window_start_iso?: string;
 }
 
 interface ApiErrorLike {
@@ -24,8 +30,10 @@ interface ApiErrorLike {
 
 function apiErrorMessage(e: unknown): string {
   const err = e as ApiErrorLike;
+  if (typeof err?.body === "string" && err.body)
+    return typeof err?.status === "number" ? `(${err.status}) ${err.body}` : err.body;
   if (typeof err?.status === "number") return `Request failed with status ${err.status}`;
-  return "Request failed";
+  return e instanceof Error && e.message ? e.message : "Request failed";
 }
 
 function typeTone(type: string | null | undefined): "cyan" | "red" | "amber" | "green" | "slate" {
@@ -117,7 +125,31 @@ function CommentaryPageInner() {
         <Card title="Highlights">
           {!highlights && !highlightsError && <Loading label="Loading highlights…" />}
           {highlightsError && <ErrorState message={highlightsError} onRetry={() => void load()} />}
-          {highlights && <EmptyState message="No highlights yet." />}
+          {highlights && highlights.length === 0 && (
+            <EmptyState message="No highlights yet." />
+          )}
+          {highlights && highlights.length > 0 && (
+            <ul className="flex flex-col gap-3">
+              {highlights.map((h, i) => (
+                <li
+                  key={h.moment_id ?? i}
+                  className="flex items-start gap-3 rounded-lg bg-white/5 px-4 py-3"
+                >
+                  <span className="mt-0.5 shrink-0 text-xs text-white/40">
+                    {formatTime(h.window_start_iso)}
+                  </span>
+                  <p className="flex-1 text-sm text-white/85">
+                    {h.reason ?? h.kind ?? "Highlight"}
+                    {h.player ? ` · ${h.player}` : ""}
+                    {h.team ? ` (${h.team})` : ""}
+                  </p>
+                  {typeof h.score === "number" && (
+                    <Badge tone="amber">{h.score}</Badge>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       </div>
     </div>

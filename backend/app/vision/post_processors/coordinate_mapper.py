@@ -137,23 +137,24 @@ class CoordinateMapper:
         
         # Calculate world offset
         # The minimap shows area around the player
-        minimap_center_screen_x = int(
-            (self.calibration.minimap_screen_x + self.calibration.minimap_screen_width / 2) * screen_width
-        )
-        minimap_center_screen_y = int(
-            (self.calibration.minimap_screen_y + self.calibration.minimap_screen_height / 2) * screen_height
-        )
-        
-        # Offset = world position - minimap center in world
-        self.calibration.world_offset_x = known_world_position[0]
-        self.calibration.world_offset_y = known_world_position[1]
-        
-        # Calculate minimap scale
+        minimap_center_screen_x = (
+            self.calibration.minimap_screen_x
+            + self.calibration.minimap_screen_width / 2) * screen_width
+        minimap_center_screen_y = (
+            self.calibration.minimap_screen_y
+            + self.calibration.minimap_screen_height / 2) * screen_height
         minimap_width_px = int(self.calibration.minimap_screen_width * screen_width)
         minimap_coverage_meters = 400  # Approximate coverage of minimap
-        
         self.calibration.minimap_scale = minimap_width_px / minimap_coverage_meters
-        
+        # World position OF THE MINIMAP CENTRE, derived from the known
+        # screen point (previously the known point was ignored and its
+        # world position was assumed to be the centre).
+        scale = self.calibration.minimap_scale or 1.0
+        self.calibration.world_offset_x = known_world_position[0] - (
+            known_screen_position[0] - minimap_center_screen_x) / scale
+        self.calibration.world_offset_y = known_world_position[1] - (
+            known_screen_position[1] - minimap_center_screen_y) / scale
+
         self.calibration.is_calibrated = True
         self.calibration.calibration_confidence = 0.8
         self.calibration.last_calibrated = time.time()
@@ -199,6 +200,8 @@ class CoordinateMapper:
         self,
         minimap_x: float,
         minimap_y: float,
+        screen_width: Optional[int] = None,
+        screen_height: Optional[int] = None,
     ) -> ScreenToWorld:
         """
         Convert minimap coordinates to world coordinates.
@@ -223,16 +226,21 @@ class CoordinateMapper:
         
         # Convert minimap pixel position to world meters
         # Center of minimap = player position
-        minimap_center_x = self.calibration.minimap_screen_width * self.calibration.screen_width / 2
-        minimap_center_y = self.calibration.minimap_screen_height * self.calibration.screen_height / 2
+        sw = screen_width or self.calibration.screen_width
+        sh = screen_height or self.calibration.screen_height
+        minimap_center_x = self.calibration.minimap_screen_width * sw / 2
+        minimap_center_y = self.calibration.minimap_screen_height * sh / 2
         
         # Offset from center
         dx_px = minimap_x - minimap_center_x
         dy_px = minimap_y - minimap_center_y
         
         # Convert to meters
-        dx_meters = dx_px / self.calibration.minimap_scale
-        dy_meters = dy_px / self.calibration.minimap_scale  # Same scale for X and Y
+        # Scale was calibrated at calibration.screen_width; rescale.
+        scale_x = self.calibration.minimap_scale * sw / max(1, self.calibration.screen_width)
+        scale_y = self.calibration.minimap_scale * sh / max(1, self.calibration.screen_height)
+        dx_meters = dx_px / scale_x if scale_x else 0.0
+        dy_meters = dy_px / scale_y if scale_y else 0.0
         
         # World position = player position + offset
         world_x = self.calibration.world_offset_x + dx_meters
@@ -274,7 +282,7 @@ class CoordinateMapper:
             # On minimap - use minimap conversion
             rel_x = screen_x - minimap_x1
             rel_y = screen_y - minimap_y1
-            return self.minimap_to_world(rel_x, rel_y)
+            return self.minimap_to_world(rel_x, rel_y, screen_width, screen_height)
         
         # Off minimap - use reference point interpolation
         return self._interpolate_position(screen_x, screen_y)
@@ -299,8 +307,8 @@ class CoordinateMapper:
         dy_meters = world_y - self.calibration.world_offset_y
         
         # Convert to pixels
-        dx_px = dx_meters * self.calibration.minimap_scale
-        dy_px = dy_meters * self.calibration.minimap_scale
+        dx_px = dx_meters * self.calibration.minimap_scale * screen_width / max(1, self.calibration.screen_width)
+        dy_px = dy_meters * self.calibration.minimap_scale * screen_height / max(1, self.calibration.screen_height)
         
         # Minimap center in screen pixels
         minimap_center_x = int(

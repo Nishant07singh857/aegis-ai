@@ -315,9 +315,19 @@ export function DirectorOutputView({
     return () => clearInterval(t);
   }, [status, reconnect]);
 
-  // The WS frame is freshest (broadcast on every director change);
-  // the REST poll is the initial/reconciled snapshot.
-  const effective: DirectorState | null = directorState ?? polledState;
+  // Freshest wins by updated_at: normally the WS frame, but after a
+  // reconnect the REST re-poll can be newer than the last WS frame
+  // received before the drop (a missed broadcast must not leave a
+  // stale scene on air until the next director change).
+  const effective: DirectorState | null = (() => {
+    if (!directorState) return polledState;
+    if (!polledState) return directorState;
+    const wsAt = Date.parse(directorState.updated_at);
+    const pollAt = Date.parse(polledState.updated_at);
+    return Number.isFinite(pollAt) && (!Number.isFinite(wsAt) || pollAt > wsAt)
+      ? polledState
+      : directorState;
+  })();
   const manual = effective?.mode === 'manual';
 
   // Active graphics templates, from the director state (normalised, so

@@ -540,7 +540,7 @@ class AliveCountReader(BaseDetector):
             return HUDRead(status=ReadStatus.UNKNOWN, region=self.region.name,
                            engine=self.ocr.name,
                            detail={"reason": "out_of_range", "raw": value})
-        if conf < self.min_confidence:
+        if not (conf >= self.min_confidence):  # also rejects NaN
             return HUDRead(status=ReadStatus.UNKNOWN, region=self.region.name,
                            engine=self.ocr.name,
                            detail={"reason": "low_confidence", "raw": value,
@@ -727,7 +727,7 @@ class ZoneTimerReader(BaseDetector):
             return HUDRead(status=ReadStatus.UNKNOWN, region=self.region.name,
                            engine=self.ocr.name,
                            detail={"reason": "out_of_range", "raw": token})
-        if conf < self.min_confidence:
+        if not (conf >= self.min_confidence):  # also rejects NaN
             return HUDRead(status=ReadStatus.UNKNOWN, region=self.region.name,
                            engine=self.ocr.name,
                            detail={"reason": "low_confidence", "raw": token,

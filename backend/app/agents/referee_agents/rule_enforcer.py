@@ -227,7 +227,11 @@ class RuleEnforcer(BaseAgent):
             violation = self._check_exploit(event_data, match_context)
         elif violation_type == ViolationType.INTENTIONAL_FEEDING:
             violation = self._check_feeding(event_data, match_context)
-        elif violation_type == ViolationType.AFK:
+        elif violation_type == ViolationType.DELAY_ABUSE:
+            # AFK is recorded as DELAY_ABUSE (see _check_afk); there is
+            # no ViolationType.AFK member — referencing it raised
+            # AttributeError and made MAP_EXPLOIT / DEVICE_TAMPERING
+            # unreachable (Phase 45).
             violation = self._check_afk(event_data, match_context)
         elif violation_type == ViolationType.MAP_EXPLOIT:
             violation = self._check_map_exploit(event_data, match_context)

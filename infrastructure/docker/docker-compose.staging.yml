@@ -1,12 +1,13 @@
 # =============================================================================
 # AEGIS AI — staging stack
 #
-# Identical images and configuration strictness as production, but with ports
+# Same images as production and the same required secrets, but with ports
 # published so the staging deployment can be verified from the host before a
 # production rollout:
 #
 #   export POSTGRES_PASSWORD='<staging-db-password>'
 #   export SECRET_KEY='<staging-secret-key>'
+#   export FERNET_KEY='<fernet-key>'   # required too (see backend env below)
 #   docker compose -f infrastructure/docker/docker-compose.staging.yml up -d --build
 #
 #   backend   -> localhost:8000

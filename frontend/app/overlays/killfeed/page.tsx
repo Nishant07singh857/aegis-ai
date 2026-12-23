@@ -31,6 +31,7 @@ import { OverlayRoot, ConnBadge } from '@/components/overlay-kit';
 const MAX_VISIBLE = 8;
 
 function clampTtl(raw: string | null): number {
+  if (raw === null || raw.trim() === "") return 12;
   const n = Number(raw);
   if (!Number.isFinite(n)) return 12;
   return Math.min(60, Math.max(3, Math.round(n)));

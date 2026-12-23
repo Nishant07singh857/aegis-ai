@@ -372,6 +372,31 @@ class ObserverDirector(BaseAgent):
             # Don't switch immediately - let the scene play out naturally
             self.director_state.current_scene.reason = "Fight ended - finding next scene"
     
+    async def _on_team_eliminated(self, data: Dict[str, Any]) -> None:
+        """Handle a team elimination.
+
+        This handler was referenced by handle_event but never defined,
+        so every team_eliminated event raised AttributeError (Phase 45).
+        An explicit teams_alive in the payload wins; otherwise the
+        count decrements by one, floored at zero.
+        """
+        if data.get("teams_alive") is not None:
+            self.director_state.teams_alive = max(0, int(data["teams_alive"]))
+        else:
+            self.director_state.teams_alive = max(
+                0, self.director_state.teams_alive - 1
+            )
+        team_id = data.get("team_id")
+        if team_id:
+            for fight in self.director_state.active_fights.values():
+                teams = fight.get("teams") or []
+                if team_id in teams:
+                    fight["teams"] = [t for t in teams if t != team_id]
+        self._log.info(
+            f"Team eliminated: {team_id or 'unknown'} | "
+            f"{self.director_state.teams_alive} teams alive"
+        )
+
     async def _on_clutch_detected(self, data: Dict[str, Any]) -> None:
         """Handle clutch situation detection - HIGHEST PRIORITY"""
         clutch_id = data.get("clutch_id")
@@ -909,7 +934,10 @@ class ObserverDirector(BaseAgent):
             )
         elif action_type == "show_replay":
             await self._show_replay(action.get("replay_data"))
-        elif action_type == "cinematic":
+        elif action_type in ("cinematic", "cinematic_shot"):
+            # PlaybookAction.CINEMATIC_SHOT's value is "cinematic_shot";
+            # handling only "cinematic" made every playbook cinematic
+            # rule an unhandled no-op (Phase 45).
             await self._cinematic_shot(
                 action.get("mode"),
                 action.get("reason", "Playbook cinematic"),

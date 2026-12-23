@@ -56,6 +56,7 @@ scorebug → fallback ceremony.
 from __future__ import annotations
 
 import copy
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
@@ -98,10 +99,13 @@ def _utcnow_iso() -> str:
 
 
 def _num(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
     try:
-        return float(value)
+        out = float(value)
     except (TypeError, ValueError):
         return default
+    return out if math.isfinite(out) else default
 
 
 class SmashRuleConfig:
@@ -286,10 +290,24 @@ class SmashRuleEngine:
                 f"match_number must strictly increase (last recorded: "
                 f"{self._last_match_number}, got {match_number})."
             )
+        if match_number < 1:
+            raise SmashRuleTransitionError("match_number must be >= 1.")
         if not standings:
             raise SmashRuleTransitionError(
                 "standings must be a non-empty list to evaluate a match."
             )
+        for row in standings:
+            if not isinstance(row, dict):
+                raise SmashRuleTransitionError("standings rows must be objects.")
+            raw_points = row.get("total_points")
+            if raw_points is not None and (
+                isinstance(raw_points, bool)
+                or not isinstance(raw_points, (int, float))
+                or not math.isfinite(float(raw_points))
+            ):
+                raise SmashRuleTransitionError(
+                    "standings total_points must be a finite number."
+                )
 
         cfg = self._config
         transition: Dict[str, Any] = {
@@ -339,6 +357,7 @@ class SmashRuleEngine:
                         "total_points": total,
                         "reached_after_match": match_number,
                         "beats": [],
+                        "chickens_won": 0,
                     }
                     newly_on_match_point.append(team_id)
                     transition["events"].append(
@@ -367,6 +386,11 @@ class SmashRuleEngine:
         if winner_team_id and winner_team_id in self._match_point_teams:
             record = self._match_point_teams[winner_team_id]
             if record["reached_after_match"] < match_number:
+                record["chickens_won"] = int(record.get("chickens_won", 0)) + 1
+            if (
+                record["reached_after_match"] < match_number
+                and record.get("chickens_won", 0) >= cfg.chickens_after_match_point
+            ):
                 converted = {
                     "team_id": winner_team_id,
                     "team_name": record.get("team_name"),
@@ -375,7 +399,7 @@ class SmashRuleEngine:
                     "decided_at_match": match_number,
                     "reached_after_match": record["reached_after_match"],
                 }
-            else:
+            elif record["reached_after_match"] >= match_number:
                 # Same-match reach + win does NOT convert (observed: SOUL won
                 # M14 and hit 126 in M14, but converted nothing — on match
                 # point from M15).

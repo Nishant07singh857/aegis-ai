@@ -3,6 +3,11 @@
 AEGIS AI - Performance Tracker
 Tracks player and team performance over time,
 identifies trends, streaks, and improvement areas.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -433,7 +438,10 @@ class PerformanceTracker(BaseAgent):
     
     def get_recent_matches(self, player_id: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent match performances"""
-        records = list(self.player_records[player_id])[-limit:]
+        if limit <= 0:
+            return []
+        # .get: defaultdict access would create a phantom player.
+        records = list(self.player_records.get(player_id, ()))[-limit:]
         
         return [
             {
@@ -500,6 +508,7 @@ class PerformanceTracker(BaseAgent):
         """Reset tracker"""
         self.player_records.clear()
         self.player_summaries.clear()
+        self.team_records.clear()
         self.active_streaks.clear()
         self._log.info("Performance tracker reset")
 

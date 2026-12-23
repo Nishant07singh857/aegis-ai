@@ -536,8 +536,11 @@ class PositioningAnalyzer(BaseAgent):
                     diff += 360
                 angle_diffs.append(diff)
             
-            avg_diff = sum(angle_diffs) / len(angle_diffs)
-            if 70 < avg_diff < 110:
+            # Diamond = EVERY adjacent angle ~90deg. The average diff
+            # is always exactly 90 for 4 players (diffs sum to 360),
+            # so the old avg check labelled every formation DIAMOND
+            # and LINE was unreachable (Phase 45).
+            if all(70 < d < 110 for d in angle_diffs):
                 self.positioning.formation = FormationType.DIAMOND
             elif max(angle_diffs) - min(angle_diffs) < 45:
                 self.positioning.formation = FormationType.LINE

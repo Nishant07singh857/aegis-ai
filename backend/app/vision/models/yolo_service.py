@@ -370,9 +370,9 @@ class YOLOService:
             return YOLOResult(model_name=self.model_name)
         
         start_time = time.time()
-        conf = confidence_threshold or self.config.confidence_threshold
-        iou = iou_threshold or self.config.iou_threshold
-        classes = filter_classes or self.config.filter_classes
+        conf = self.config.confidence_threshold if confidence_threshold is None else confidence_threshold
+        iou = self.config.iou_threshold if iou_threshold is None else iou_threshold
+        classes = self.config.filter_classes if filter_classes is None else filter_classes
         
         try:
             with self._lock:
@@ -488,46 +488,43 @@ class YOLOService:
         detections = []
         
         img_h, img_w = image_shape[:2]
-        class_names = self.config.classes or self.default_classes
-        
+        # Prefer the loaded model's own class names (trained BGMI model
+        # class 0 is not COCO "person"); config/defaults are fallback.
+        model_names = getattr(self.model, "names", None)
+        if isinstance(model_names, dict) and model_names:
+            class_names = [model_names.get(i, f"class_{i}")
+                           for i in range(max(model_names) + 1)]
+        elif isinstance(model_names, (list, tuple)) and model_names:
+            class_names = list(model_names)
+        else:
+            class_names = self.config.classes or self.default_classes
+
         for result in results:
             boxes = result.boxes
             if boxes is None:
                 continue
-            
             for i in range(len(boxes)):
-                # Get box coordinates
+                # ultralytics xywh is CENTER x,y,w,h in pixels; bbox is
+                # documented (x, y, w, h) top-left, so convert.
                 xywh = boxes.xywh[i].tolist() if hasattr(boxes, 'xywh') else [0, 0, 0, 0]
-                xyxy = boxes.xyxy[i].tolist() if hasattr(boxes, 'xyxy') else [0, 0, 0, 0]
-                
-                # Normalize coordinates
-                norm_x = xywh[0] / img_w
-                norm_y = xywh[1] / img_h
-                norm_w = xywh[2] / img_w
-                norm_h = xywh[3] / img_h
-                
-                # Get class info
+                left = xywh[0] - xywh[2] / 2
+                top = xywh[1] - xywh[3] / 2
                 cls_id = int(boxes.cls[i]) if hasattr(boxes, 'cls') else 0
                 conf = float(boxes.conf[i]) if hasattr(boxes, 'conf') else 0.0
-                
-                # Get track ID if available
                 track_id = None
                 if include_track_id and hasattr(boxes, 'id') and boxes.id is not None:
                     track_id = int(boxes.id[i]) if i < len(boxes.id) else None
-                
-                class_name = class_names[cls_id] if cls_id < len(class_names) else f"class_{cls_id}"
-                
-                detection = YOLODetection(
+                class_name = class_names[cls_id] if 0 <= cls_id < len(class_names) else f"class_{cls_id}"
+                detections.append(YOLODetection(
                     class_id=cls_id,
                     class_name=class_name,
                     confidence=conf,
-                    bbox=(norm_x, norm_y, norm_w, norm_h),
-                    bbox_pixels=(int(xywh[0]), int(xywh[1]), int(xywh[2]), int(xywh[3])),
+                    bbox=(left / img_w, top / img_h,
+                          xywh[2] / img_w, xywh[3] / img_h),
+                    bbox_pixels=(int(left), int(top), int(xywh[2]), int(xywh[3])),
                     track_id=track_id,
-                )
-                
-                detections.append(detection)
-        
+                ))
+
         return detections
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

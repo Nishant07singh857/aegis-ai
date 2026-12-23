@@ -65,9 +65,13 @@ game-audio volume slider (gain hint applied in the FFmpeg filtergraph),
 master mute. State persists to `<audio_out>/mixer_state.json` across
 restarts. API: `GET/POST /api/v1/audio/mixer`.
 
-**4. Stream integration (FFmpeg last mile) — real, not just docs.**
-`StreamService.build_ffmpeg_command()` now accepts optional audio
-inputs. On stream start it resolves real sources:
+**4. Stream integration (FFmpeg last mile) — DEPRECATED path, read
+`docs/STREAMING.md` §0 first.** The API-driven `StreamService` below is
+disabled (start/stop answer 410 Gone; it could never run in the prod
+backend image). The supported shell streamer is currently **video-only
+(`-an`)** — commentary/game audio is NOT on the live stream today.
+The dormant `StreamService.build_ffmpeg_command()` accepts optional
+audio inputs and resolves:
 - commentary FIFO — included **only while the feed is running**
   (opening a reader on a writer-less FIFO would hang the start);
 - game audio — from `AEGIS_GAME_AUDIO_INPUT`, format
@@ -78,8 +82,11 @@ inputs. On stream start it resolves real sources:
 - With no inputs the encoder gets `-an` — video-only, honestly, exactly
   as before. Unit-tested for 0/1/2 inputs.
 
-So the full chain works today:
-**commentary text → Piper → WAV + PCM FIFO → FFmpeg → RTMP with AAC audio.**
+So the chain that works today ends at the FIFO:
+**commentary text → Piper → WAV + PCM FIFO** (test it with
+`scripts/audio/test_audio_mix.sh`). Wiring that FIFO into the shell
+streamer's FFmpeg (AAC on RTMP) is remaining work — do not claim stream
+audio until it is plumbed and proven.
 
 ## What does NOT work yet (needs hardware / install)
 
@@ -155,7 +162,9 @@ connected." Two real routes, in preference order:
 
 ## Setup checklist (broadcast day)
 
-1. `pip install piper-tts` and download the voice (one-time).
+1. `pip install piper-tts` and download the voice (one-time). NOTE:
+   `piper-tts` is not in `backend/pyproject.toml`/the Docker images —
+   this is a bare-metal install into the backend environment today.
 2. Export `AEGIS_TTS_ENGINE=piper` and `AEGIS_TTS_MODEL_PATH=…` for the
    backend process (docker-compose: add to the backend environment).
 3. Optional: `AEGIS_AUDIO_DIR` (default `<repo>/audio_out`).
@@ -163,8 +172,9 @@ connected." Two real routes, in preference order:
    (3.5mm cable → `arecord -l` → `AEGIS_GAME_AUDIO_INPUT`).
 5. Start backend → director page → **Audio mixer** card → "Start
    commentary feed" (and "Capture game audio" if Route A).
-6. `POST /stream/start` — FFmpeg now picks up the FIFO (+ game input)
-   automatically; verify audio in the stream monitor before going live.
+6. Stream audio: NOT wired into the supported shell streamer yet
+   (video-only, `docs/STREAMING.md` §6). `POST /api/v1/stream/start`
+   is deprecated and answers 410 — do not plan a broadcast around it.
 
 ## Phase 22 — Commentary completion (M13)
 

@@ -149,6 +149,8 @@ class DataPusher:
     
     async def start(self) -> None:
         """Start the data pusher"""
+        if self._push_task is not None and not self._push_task.done():
+            return  # idempotent: a second loop would double-send
         self._push_task = asyncio.create_task(self._push_loop())
         self._log.info("Data pusher started")
     
@@ -160,6 +162,7 @@ class DataPusher:
                 await self._push_task
             except asyncio.CancelledError:
                 pass
+            self._push_task = None
         self._log.info("Data pusher stopped")
     
     async def push(self, channel: DataChannel, data: Dict[str, Any]) -> bool:
@@ -231,11 +234,13 @@ class DataPusher:
         """Main push loop - processes queued messages"""
         
         while True:
+            dequeued = False
             try:
                 # Get next message with timeout
                 priority, _seq, message = await asyncio.wait_for(
                     self.push_queue.get(), timeout=0.1
                 )
+                dequeued = True
                 
                 # Determine which overlays should receive this
                 overlay_type = self._get_overlay_for_channel(message.channel)
@@ -260,14 +265,17 @@ class DataPusher:
                     data_size = len(json.dumps(message.data))
                     self._total_data_sent_mb += data_size / (1024 * 1024)
                 
-                self.push_queue.task_done()
-                
             except asyncio.TimeoutError:
                 continue
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 self._log.error(f"Push loop error: {scrub_db_error_text(e)}")
+            finally:
+                # task_done exactly once per dequeued item, even when the
+                # broadcast raised — otherwise queue.join() hangs forever.
+                if dequeued:
+                    self.push_queue.task_done()
     
     def _get_overlay_for_channel(self, channel: DataChannel) -> Optional[str]:
         """Get the overlay type for a data channel"""
@@ -287,6 +295,8 @@ class DataPusher:
             DataChannel.CLUTCH_INFO: "scoreboard",
             DataChannel.MATCH_INFO: "scoreboard",
             DataChannel.MVP_INFO: "mvp_display",
+            DataChannel.PREDICTIONS: "scoreboard",
+            DataChannel.STORYLINES: "commentary_bar",
             DataChannel.SPONSOR: "sponsor_banner",
         }
         

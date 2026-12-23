@@ -5,6 +5,8 @@ Builds fine-tuning datasets from match recordings,
 commentary transcripts, and esports broadcasts.
 """
 
+from __future__ import annotations
+
 import os
 import json
 import time
@@ -13,8 +15,14 @@ from dataclasses import dataclass, field
 from enum import Enum
 from collections import defaultdict
 import structlog
-import torch
-from torch.utils.data import Dataset
+try:
+    import torch
+    from torch.utils.data import Dataset
+except ImportError:  # torch only needed for CommentaryDataset tensors
+    torch = None  # type: ignore[assignment]
+
+    class Dataset:  # type: ignore[no-redef]
+        pass
 
 logger = structlog.get_logger("aegis.ml.finetune")
 
@@ -406,11 +414,7 @@ class DatasetBuilder:
             
             # Create variations with different styles/tones
             for _ in range(multiplier - 1):
-                import random
-                
-                styles = ["hinglish", "hindi", "english"]
-                tones = ["excited", "tense", "dramatic", "celebratory"]
-                
+
                 variant = CommentaryExample(
                     example_id=f"{original.example_id}_aug_{added}",
                     event_type=original.event_type,
@@ -418,8 +422,10 @@ class DatasetBuilder:
                     player_context=original.player_context,
                     team_context=original.team_context,
                     instruction=original.instruction,
-                    style=random.choice(styles),
-                    tone=random.choice(tones),
+                    # Keep the original style/tone: relabelling the same
+                    # text with a random style teaches the model lies.
+                    style=original.style,
+                    tone=original.tone,
                     commentary_text=original.commentary_text,
                     source=f"{original.source}_augmented",
                     quality_score=original.quality_score * 0.9,
@@ -445,6 +451,11 @@ class DatasetBuilder:
         seed: int = 42,
     ) -> Tuple[List[CommentaryExample], List[CommentaryExample], List[CommentaryExample]]:
         """Split dataset into train/val/test"""
+        if min(train_ratio, val_ratio, test_ratio) < 0 or \
+                abs(train_ratio + val_ratio + test_ratio - 1.0) > 1e-6:
+            raise ValueError(
+                f"split ratios must be >= 0 and sum to 1.0, got "
+                f"{train_ratio}/{val_ratio}/{test_ratio}")
         
         import random
         random.seed(seed)
@@ -474,9 +485,11 @@ class DatasetBuilder:
     ) -> str:
         """Export examples to JSONL file"""
         
-        examples = examples or self.examples
+        examples = self.examples if examples is None else examples
         
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+        parent = os.path.dirname(filepath)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         
         with open(filepath, 'w', encoding='utf-8') as f:
             for example in examples:

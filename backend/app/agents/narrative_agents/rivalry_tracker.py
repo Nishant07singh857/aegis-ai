@@ -194,21 +194,20 @@ class RivalryTracker(BaseAgent):
         rivalry.encounters.append(encounter)
         rivalry.total_encounters += 1
         rivalry.last_encounter = time.time()
-        rivalry.last_winner = winner
-        
-        # Update wins
-        if winner == team_a:
+
+        # Wins/streak are keyed to the rivalry's canonical team_a/team_b,
+        # NOT the argument order of this call: the rivalry key is
+        # order-independent, so a swapped-argument encounter used to
+        # credit wins to the wrong team. An unknown winner (draw /
+        # third party) changes neither wins nor streak (Phase 45).
+        if winner == rivalry.team_a:
             rivalry.team_a_wins += 1
-        elif winner == team_b:
+            rivalry.last_winner = winner
+            rivalry.streak = rivalry.streak + 1 if rivalry.streak > 0 else 1
+        elif winner == rivalry.team_b:
             rivalry.team_b_wins += 1
-        
-        # Update streak
-        if rivalry.streak > 0:
-            rivalry.streak = rivalry.streak + 1 if winner == team_a else -1
-        elif rivalry.streak < 0:
-            rivalry.streak = rivalry.streak - 1 if winner == team_b else 1
-        else:
-            rivalry.streak = 1 if winner == team_a else -1
+            rivalry.last_winner = winner
+            rivalry.streak = rivalry.streak - 1 if rivalry.streak < 0 else -1
         
         # Update intensity
         self._update_intensity(rivalry)

@@ -35,7 +35,9 @@ interface FlightPathResponse {
 
 export default function PreshowPage() {
   const { token } = useAuth();
-  const { isOperator } = useRole();
+  const { role } = useRole();
+  const isOperator =
+    role === "admin" || role === "operator" || role === "director" || role === "spotter";
   const [state, setState] = useState<PreshowSnapshot | null>(null);
   const [teams, setTeams] = useState<PreshowTeam[]>([]);
   const [flightPath, setFlightPath] = useState<PreshowFlightPath | null>(null);

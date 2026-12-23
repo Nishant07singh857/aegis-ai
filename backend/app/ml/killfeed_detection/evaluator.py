@@ -40,7 +40,7 @@ class EvalConfig:
     imgsz: int = 640
     batch_size: int = 16
     device: str = "auto"
-    conf: float = 0.25
+    conf: float = 0.001  # ultralytics val default; 0.25 truncates the PR curve and inflates mAP
     iou: float = 0.6
     out_dir: str = "runs/killfeed_eval"
     run_name: str = "eval"
@@ -162,19 +162,22 @@ class KillFeedEvaluator:
         return "cpu"
 
     def evaluate(self) -> EvalReport:
-        from .model import _require_ultralytics
-        YOLO = _require_ultralytics()
         c = self.config
+        c.split = str(c.split).strip().lower()
         if c.split == "train":
             raise ValueError(
                 "refusing to 'evaluate' on the train split — that measures "
                 "memorisation, not detection. Use split=val or split=test."
             )
+        if c.split not in ("val", "test"):
+            raise ValueError(f"split must be 'val' or 'test', got {c.split!r}")
         if not c.weights or not os.path.isfile(c.weights):
             raise FileNotFoundError(f"weights not found: {c.weights!r}")
         if not c.data_yaml or not os.path.isfile(c.data_yaml):
             raise FileNotFoundError(f"data_yaml not found: {c.data_yaml!r}")
 
+        from .model import _require_ultralytics
+        YOLO = _require_ultralytics()
         warnings: List[str] = []
         self._warn_on_imsize_mismatch(c.weights, c.imgsz, warnings)
         t0 = time.time()
@@ -221,7 +224,18 @@ class KillFeedEvaluator:
                 pass
             return 0.0
 
+        # ultralytics per-class arrays are indexed by classes PRESENT in
+        # the split (box.ap_class_index), not by class id; map through it
+        # or metrics shift onto the wrong class when a class is absent.
+        ap_idx = getattr(box, "ap_class_index", None)
+        try:
+            ap_idx = [int(v) for v in ap_idx] if ap_idx is not None else None
+        except TypeError:
+            ap_idx = None
+
         for i in range(n_cls):
+            j = ap_idx.index(i) if ap_idx is not None and i in ap_idx else (
+                i if ap_idx is None else -1)
             def _at(arr, idx, default=0.0):
                 try:
                     return float(arr[idx])
@@ -230,10 +244,10 @@ class KillFeedEvaluator:
             tp, fp, fn = tp_fp_fn[i] if i < len(tp_fp_fn) else (0, 0, 0)
             classes.append(ClassMetrics(
                 name=names.get(i, f"class_{i}"),
-                precision=_at(p, i),
-                recall=_at(r, i),
-                map50=_at(ap50, i),
-                map50_95=_per_class_ap50_95(i),
+                precision=_at(p, j) if j >= 0 else 0.0,
+                recall=_at(r, j) if j >= 0 else 0.0,
+                map50=_at(ap50, j) if j >= 0 else 0.0,
+                map50_95=_per_class_ap50_95(j) if j >= 0 else 0.0,
                 tp=tp, fp=fp, fn=fn,
             ))
         if nc_seen != n_cls:
@@ -246,7 +260,7 @@ class KillFeedEvaluator:
             return sum(vals) / len(vals) if vals else 0.0
 
         speed = getattr(results, "speed", {}) or {}
-        ms_per_image = float(speed.get("inference", 0.0))
+        ms_per_image = float(sum(speed.get(k, 0.0) for k in ("preprocess", "inference", "postprocess")))
         fps = 1000.0 / ms_per_image if ms_per_image > 0 else 0.0
         # ultralytics no longer exposes a stable image counter on the metrics
         # object — count the split's images from data.yaml instead (honest).

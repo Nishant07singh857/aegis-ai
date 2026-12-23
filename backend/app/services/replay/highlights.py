@@ -42,6 +42,7 @@ score-descending for the reel.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -135,6 +136,14 @@ class HighlightDetector:
                 moments.extend(trigger.run(events))
         except Exception:  # pragma: no cover - triggers must not break scoring
             pass
+        # Stable moment identity (Phase 45): the same moment scored
+        # twice must keep its id, or render-status lookup and
+        # request_render by a previously returned id can never match.
+        for m in moments:
+            basis = "|".join([m.kind, str(m.player), str(m.team),
+                              f"{m.window_start:.3f}", f"{m.window_end:.3f}",
+                              ",".join(str(e) for e in m.event_ids)])
+            m.moment_id = hashlib.sha256(basis.encode()).hexdigest()[:32]
         return moments
 
     def _detect_final_kill(
@@ -195,7 +204,10 @@ class HighlightDetector:
         moments: List[ScoredMoment] = []
         by_killer: Dict[str, List[BufferedEvent]] = {}
         for k in kills:
-            by_killer.setdefault(k.payload.get("killer") or "Unknown", []).append(k)
+            killer = k.payload.get("killer")
+            if not killer or killer == "Unknown":
+                continue  # unattributed kills are not one player
+            by_killer.setdefault(killer, []).append(k)
 
         for killer, ks in by_killer.items():
             covered: set[str] = set()
@@ -240,7 +252,10 @@ class HighlightDetector:
         moments: List[ScoredMoment] = []
         by_victim_team: Dict[str, List[BufferedEvent]] = {}
         for k in kills:
-            by_victim_team.setdefault(k.payload.get("victimTeam") or "Unknown", []).append(k)
+            victim_team = k.payload.get("victimTeam")
+            if not victim_team or victim_team == "Unknown":
+                continue  # unknown victim team is not a wiped squad
+            by_victim_team.setdefault(victim_team, []).append(k)
 
         for victim_team, ks in by_victim_team.items():
             covered: set[str] = set()
@@ -277,7 +292,10 @@ class HighlightDetector:
         moments: List[ScoredMoment] = []
         by_killer: Dict[str, List[BufferedEvent]] = {}
         for k in kills:
-            by_killer.setdefault(k.payload.get("killer") or "Unknown", []).append(k)
+            killer = k.payload.get("killer")
+            if not killer or killer == "Unknown":
+                continue
+            by_killer.setdefault(killer, []).append(k)
 
         covered: set[str] = set()
         for killer, ks in by_killer.items():

@@ -24,7 +24,7 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { API_BASE } from "./api";
-import { resolveRole } from "./useRole";
+import { isTokenExpired, resolveRole } from "./useRole";
 import type { Role } from "./useRole";
 
 const TOKEN_KEY = "aegis_token";
@@ -52,7 +52,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      const storedToken = window.localStorage.getItem(TOKEN_KEY);
+      let storedToken = window.localStorage.getItem(TOKEN_KEY);
+      // An expired JWT must not present as signed-in (every API call
+      // would 401 while the UI claims a session).
+      if (storedToken && isTokenExpired(storedToken)) {
+        window.localStorage.removeItem(TOKEN_KEY);
+        window.localStorage.removeItem(ROLE_KEY);
+        storedToken = null;
+      }
       const storedRole = window.localStorage.getItem(ROLE_KEY);
       setToken(storedToken);
       // Re-resolve from the JWT so a stale/missing stored role can never

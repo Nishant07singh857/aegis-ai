@@ -39,6 +39,7 @@ behaviour as long as the values stay 5.0 / 0.05.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Optional, Sequence
 
 from .config import LiveDirectorConfig
@@ -73,12 +74,14 @@ def _coerce_points(value: Any) -> Optional[float]:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        out = float(value)
+        return out if math.isfinite(out) else None
     if isinstance(value, str):
         try:
-            return float(value.strip())
+            out = float(value.strip())
         except ValueError:
             return None
+        return out if math.isfinite(out) else None
     return None
 
 
@@ -135,11 +138,11 @@ def compute_storyline(
 
     # ── live standings rank ──────────────────────────────────────
     if standings_row is not None:
-        rank = standings_row.get("rank")
-        points = standings_row.get("total_points")
+        rank = _coerce_rank(standings_row.get("rank"))
+        points = _coerce_points(standings_row.get("total_points"))
         rank_uplift = 0.0
         rank_factor = None
-        if isinstance(rank, int) and rank >= 1:
+        if rank is not None and rank >= 1:
             if rank == 1:
                 rank_uplift, rank_factor = cfg.storyline_rank1_uplift, "standings_rank_1"
             elif rank == 2:
@@ -166,10 +169,10 @@ def compute_storyline(
     # missing gap contributes nothing.
     if (
         standings_row is not None
-        and isinstance(standings_row.get("rank"), int)
-        and standings_row.get("rank") in (1, 2)
+        and _coerce_rank(standings_row.get("rank")) in (1, 2)
         and championship_gap_points is not None
-        and championship_gap_points <= CHAMPIONSHIP_GAP_MAX_POINTS
+        and math.isfinite(championship_gap_points)
+        and 0 <= championship_gap_points <= CHAMPIONSHIP_GAP_MAX_POINTS
     ):
         factors.append(
             {
@@ -231,7 +234,8 @@ def compute_storyline(
     if (
         win_prob_is_leader
         and win_probability is not None
-        and win_probability >= cfg.win_prob_min_pct
+        and math.isfinite(win_probability)
+        and cfg.win_prob_min_pct <= win_probability <= 100.0
     ):
         factors.append(
             {

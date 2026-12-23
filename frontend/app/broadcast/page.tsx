@@ -34,6 +34,8 @@ interface ApiErrorLike {
 function apiErrorMessage(e: unknown): string {
   const err = e as ApiErrorLike;
   const body = err?.body;
+  if (typeof body === "string" && body)
+    return typeof err?.status === "number" ? `(${err.status}) ${body}` : body;
   if (body && typeof body === "object") {
     const msg = (body as { message?: unknown; detail?: unknown }).message;
     if (typeof msg === "string" && msg) return `(${err.status}) ${msg}`;
@@ -63,6 +65,7 @@ function BroadcastPageInner() {
   const [director, setDirector] = useState<DirectorState | null>(null);
   const [directorError, setDirectorError] = useState<string | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
+  const [teamsError, setTeamsError] = useState<string | null>(null);
   const [selectedTeam, setSelectedTeam] = useState("");
   const [switchResult, setSwitchResult] = useState<PostResult | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -102,10 +105,12 @@ function BroadcastPageInner() {
 
   const loadTeams = useCallback(async () => {
     try {
-      const res = await apiFetch<{ data: Team[] }>("/api/v1/teams", { token: token ?? undefined });
+      const res = await apiFetch<{ data: Team[] }>("/api/v1/teams?limit=500", { token: token ?? undefined });
       setTeams(res.data ?? []);
-    } catch {
+      setTeamsError(null);
+    } catch (e) {
       setTeams([]);
+      setTeamsError(`Could not load teams: ${apiErrorMessage(e)}`);
     }
   }, [token]);
 
@@ -273,6 +278,14 @@ function BroadcastPageInner() {
                   {switchBusy ? "Switching…" : "Switch POV"}
                 </button>
               </div>
+              {teamsError && (
+                <p className="mt-3 text-sm text-[#ff3366]">
+                  {teamsError}{" "}
+                  <button type="button" className="underline" onClick={() => void loadTeams()}>
+                    Retry
+                  </button>
+                </p>
+              )}
               {switchResult && (
                 <p className="mt-3 text-sm text-emerald-400">
                   {switchResult.status}: {switchResult.message ?? ""}

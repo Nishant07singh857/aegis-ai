@@ -57,14 +57,23 @@ def extract_slot_number(
         raw = payload.get(key)
         if raw is None:
             continue
+        # An explicit but invalid slot is unattributable (Phase 45):
+        # falling back to the default would misattribute the event.
+        if isinstance(raw, bool) or (isinstance(raw, float)
+                                     and not raw.is_integer()):
+            return None
         try:
             slot = int(raw)
         except (TypeError, ValueError):
-            continue
+            return None
+        return slot if 1 <= slot <= 16 else None
+    if default_slot is not None and not isinstance(default_slot, bool):
+        try:
+            slot = int(default_slot)
+        except (TypeError, ValueError):
+            return None
         if 1 <= slot <= 16:
             return slot
-    if default_slot is not None and 1 <= int(default_slot) <= 16:
-        return int(default_slot)
     return None
 
 

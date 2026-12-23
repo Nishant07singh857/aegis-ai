@@ -241,11 +241,11 @@ class UtilityTracker(BaseAgent):
         
         self.utility_events.append(event)
         self._update_player_stats(player_id, player_name, event)
+        # _update_team_stats already adds event.healing_amount to
+        # total_healing; adding `amount` again here double-counted
+        # every heal on the live vision path (Phase 45).
         self._update_team_stats(event)
-        
-        if not interrupted:
-            self.team_stats.total_healing += amount
-        
+
         self._log.debug(
             f"Healing: {player_name} - {heal_type.value} ({amount}HP)"
             f"{' [INTERRUPTED]' if interrupted else ''}"

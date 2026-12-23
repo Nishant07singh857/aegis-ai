@@ -106,7 +106,12 @@ class CapturedFrame:
         """Extract region of interest"""
         if self.image is None:
             return None
-        return self.image[y:y+h, x:x+w]
+        ih, iw = self.image.shape[:2]
+        x1, y1 = max(0, x), max(0, y)
+        x2, y2 = min(iw, x + w), min(ih, y + h)
+        if x2 <= x1 or y2 <= y1:
+            return self.image[0:0, 0:0]
+        return self.image[y1:y2, x1:x2]
 
     def resize(self, width: int, height: int) -> None:
         """Resize frame in place"""
@@ -806,17 +811,22 @@ class FrameGrabber:
         }
 
     def reset(self) -> None:
-        """Reset frame grabber"""
+        """Reset frame grabber state (counters re-initialised per source)."""
         for source_id in list(self._handles.keys()):
             self._close_handle(source_id)
         for buffer in self.frame_buffers.values():
             buffer.clear()
-        self._frame_counter.clear()
         self._total_frames_captured = 0
         self.health.reset()
         self.sync.reset()
-        for source_id in self.captures:
-            cfg = self.captures[source_id]
+        for source_id, cfg in self.captures.items():
+            # Clearing the dicts outright made running capture loops
+            # KeyError on the next frame.
+            self._frame_counter[source_id] = 0
+            self._capture_errors[source_id] = 0
+            self._consecutive_failures[source_id] = 0
+            self._last_frame_time[source_id] = 0.0
+            self._last_error[source_id] = ""
             self.health.register_feed(source_id, expected_fps=float(cfg.target_fps))
             self.sync.register_feed(source_id)
         self._log.info("Frame grabber reset")

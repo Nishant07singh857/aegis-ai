@@ -157,7 +157,8 @@ class RecordingManager:
             self.active_recording.status = RecordingStatus.COMPLETE
             self.active_recording.stopped_at = time.time()
             self.active_recording.duration_seconds = (
-                self.active_recording.stopped_at - self.active_recording.started_at
+                self.active_recording.stopped_at
+                - (self.active_recording.started_at or self.active_recording.stopped_at)
             )
             
             self._total_duration += self.active_recording.duration_seconds
@@ -176,7 +177,11 @@ class RecordingManager:
             
             self.active_recording = None
             return True
-        
+
+        # OBS refused/failed the stop: recording is still running, so
+        # restore RECORDING instead of leaving it stuck in STOPPING
+        # (which also blocked any retry semantics / is_recording()).
+        self.active_recording.status = RecordingStatus.RECORDING
         return False
     
     async def pause_recording(self) -> bool:
@@ -186,7 +191,7 @@ class RecordingManager:
         
         response = await self.obs.send_command("PauseRecord")
         
-        if response.success:
+        if response is not None and response.success:
             self.active_recording.status = RecordingStatus.PAUSED
             return True
         return False
@@ -198,7 +203,7 @@ class RecordingManager:
         
         response = await self.obs.send_command("ResumeRecord")
         
-        if response.success:
+        if response is not None and response.success:
             self.active_recording.status = RecordingStatus.RECORDING
             return True
         return False

@@ -110,6 +110,8 @@ class ZoneAnalyticsState:
         centroid = snap.get("centroid")
         if not centroid or self.safe_center is None or not self.safe_radius:
             return None
+        if snap.get("coordinate_space") not in (None, "minimap_region_pixels"):
+            return None  # normalized coords are not minimap pixels
         dists = zone_distances(
             (float(centroid[0]), float(centroid[1])),
             self.safe_center,

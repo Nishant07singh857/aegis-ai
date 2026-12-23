@@ -88,7 +88,7 @@ function formatMs(ts: number | undefined): string {
 
 function MatchTimelineInner() {
   const params = useParams<{ id: string }>();
-  const matchId = decodeURIComponent(params?.id ?? "");
+  const matchId = params?.id ?? "";
   const { token } = useAuth();
 
   const [loading, setLoading] = useState(true);
@@ -138,7 +138,7 @@ function MatchTimelineInner() {
       loadEndpoint<RotationPoint[]>(`/api/v1/analysis/rotations?${q}`, []),
       loadEndpoint<DropsData>(`/api/v1/analysis/drops?${q}`, EMPTY_DROPS),
       loadEndpoint<ZonesData>(`/api/v1/analysis/zones?${q}`, EMPTY_ZONES),
-      loadEndpoint<FightRow[]>(`/api/v1/dossiers/fights?${q}`, []),
+      loadEndpoint<FightRow[]>(`/api/v1/dossiers/fights?${q}&limit=1000`, []),
       loadEndpoint<GrenadeTrajectoryRecord[]>(
         `/api/v1/analysis/grenade-trajectories?${q}`,
         []

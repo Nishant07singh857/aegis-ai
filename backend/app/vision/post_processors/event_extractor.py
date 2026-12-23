@@ -203,7 +203,13 @@ class EventExtractor:
             return None
         
         # Determine event type
-        event_type = EventType.KILL if kill_type == "kill" else EventType.KNOCK
+        _kt = str(kill_type).lower()
+        if _kt in ("kill", "finish", "finished", "eliminated"):
+            event_type = EventType.KILL
+        elif _kt in ("knock", "knocked", "down"):
+            event_type = EventType.KNOCK
+        else:
+            return None  # unknown kill_type is not silently a knock
         
         # Check for team wipe
         is_team_wipe = kill_feed_entry.get("is_team_wipe", False)
@@ -337,8 +343,11 @@ class EventExtractor:
             },
         )
         
-        return self._validate_event(event)
-    
+        event = self._validate_event(event)
+        if event.is_valid:
+            self._record_event(event)
+        return event
+
     def extract_zone_event(
         self,
         zone_data: Dict[str, Any],
@@ -432,8 +441,11 @@ class EventExtractor:
             },
         )
         
-        return self._validate_event(event)
-    
+        event = self._validate_event(event)
+        if event.is_valid:
+            self._record_event(event)
+        return event
+
     def extract_vehicle_event(
         self,
         vehicle_data: Dict[str, Any],
@@ -477,8 +489,11 @@ class EventExtractor:
             },
         )
         
-        return self._validate_event(event)
-    
+        event = self._validate_event(event)
+        if event.is_valid:
+            self._record_event(event)
+        return event
+
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # SPECIALIZED EVENTS
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -603,7 +618,8 @@ class EventExtractor:
         """Validate position event"""
         
         if event.world_x is not None and event.world_y is not None:
-            if event.world_x < -1000 or event.world_x > 9000:
+            if (event.world_x < -1000 or event.world_x > 9000
+                    or event.world_y < -1000 or event.world_y > 9000):
                 event.is_valid = False
                 event.validation_errors.append("Position out of map bounds")
         
@@ -663,7 +679,7 @@ class EventExtractor:
         if event_type:
             events = [e for e in events if e.event_type == event_type]
         
-        return events[-limit:]
+        return events[-limit:] if limit > 0 else []
     
     def get_event_counts(self) -> Dict[str, int]:
         """Get event type counts"""
@@ -675,7 +691,7 @@ class EventExtractor:
     def get_stats(self) -> Dict[str, Any]:
         """Get event extractor statistics"""
         return {
-            "total_events_extracted": len(self.recent_events),
+            "total_events_extracted": sum(self._event_counts.values()),
             "event_counts": self.get_event_counts(),
             "recent_events": [
                 {

@@ -217,10 +217,11 @@ class ObserverRL:
         # Device
         self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
         
-        # Initialize networks
-        self._initialize_networks()
-        
         self._log = logger.bind(component="observer_rl")
+
+        # Initialize networks (logs via self._log, so it must exist first;
+        # previously construction always raised AttributeError)
+        self._initialize_networks()
     
     def _initialize_networks(self) -> None:
         """Initialize DQN networks"""

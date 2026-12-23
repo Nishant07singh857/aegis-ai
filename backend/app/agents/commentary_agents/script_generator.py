@@ -4,6 +4,11 @@ AEGIS AI - Commentary Script Generator
 Generates human-like esports commentary using LLM prompts.
 Handles multiple commentary styles, context-aware generation,
 and produces natural-sounding broadcast commentary.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import asyncio
@@ -409,12 +414,21 @@ Keep it informative but casual. Bridge the silence naturally.
         # same default the hype-spike handler already uses when it builds
         # its context, instead of raising KeyError (the method promises
         # None-on-failure, not an exception, for a bad context).
+        if not isinstance(context, dict):
+            return None
         filled_context = {"intensity": 50, **context}
-        prompt = template.format(
-            style=style.value,
-            language=language,
-            **filled_context,
-        )
+        # style/language in context would duplicate the kwargs below.
+        filled_context.pop("style", None)
+        filled_context.pop("language", None)
+        try:
+            prompt = template.format(
+                style=style.value,
+                language=language,
+                **filled_context,
+            )
+        except (KeyError, IndexError, ValueError):
+            # Missing template fields: method promises None-on-failure.
+            return None
         
         # Add few-shot examples
         examples = self.few_shot_examples.get(style.value, [])
@@ -877,7 +891,7 @@ Keep it informative but casual. Bridge the silence naturally.
             # Check word overlap
             words_a = set(text.lower().split())
             words_b = set(recent.text.lower().split())
-            if len(words_a & words_b) / max(len(words_a), len(words_b)) > 0.7:
+            if words_a and words_b and len(words_a & words_b) / max(len(words_a), len(words_b)) > 0.7:
                 return True
         return False
     
@@ -962,7 +976,7 @@ Keep it informative but casual. Bridge the silence naturally.
             context = {
                 "team_a": teams[0] if teams else "Unknown",
                 "team_b": teams[1] if len(teams) > 1 else "opponents",
-                "intensity": round(float(data.get("intensity", 50) or 50)),
+                "intensity": round(float(data.get("intensity", 50) if data.get("intensity") is not None else 50)),
                 "duration": 0,
                 "damage": 0,
                 "kills": 0,

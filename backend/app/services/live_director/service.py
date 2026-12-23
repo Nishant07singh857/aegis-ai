@@ -97,6 +97,7 @@ resolvable team, is dropped and counted — never guessed.
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -725,6 +726,8 @@ class LiveDirector:
     async def _on_fight_detected(self, data: Dict[str, Any]) -> None:
         fight_id = _clean_team(data.get("fight_id")) or ""
         raw_teams = data.get("teams_involved") or data.get("teams") or []
+        if isinstance(raw_teams, str):
+            raw_teams = [raw_teams]
         teams: List[str] = []
         for raw in raw_teams:
             resolved = await self._resolve_team(raw)
@@ -743,9 +746,13 @@ class LiveDirector:
         if not fight_id or not teams:
             return
         try:
-            intensity = float(data.get("intensity") or 50.0)
+            raw_intensity = data.get("intensity")
+            intensity = 50.0 if raw_intensity is None else float(raw_intensity)
         except (TypeError, ValueError):
             intensity = 50.0
+        if not math.isfinite(intensity):
+            intensity = 50.0
+        intensity = max(0.0, intensity)
         now = self._clock()
         existing = self._fights.get(fight_id)
         if existing is None:
@@ -1103,6 +1110,15 @@ class LiveDirector:
                     del store[team_id]
         self._intel_active = {
             t: ts for t, ts in self._intel_active.items() if now - ts <= INTEL_TTL_S
+        }
+        # Drop-clash watch entries expire with the intel TTL; without
+        # this they keep a team a candidate (and leak) forever.
+        self._drop_clash_watch = {
+            t: e for t, e in self._drop_clash_watch.items()
+            if now - float(e.get("at", 0.0)) <= self.config.drop_clash_ttl_s
+        }
+        self._intel_seen = {
+            k: ts for k, ts in self._intel_seen.items() if now - ts <= INTEL_TTL_S
         }
 
     # ── Phase 25 P1: storyline context ───────────────────────────

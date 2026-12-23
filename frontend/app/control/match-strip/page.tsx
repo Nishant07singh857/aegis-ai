@@ -181,8 +181,10 @@ function MatchStripInner() {
       } else {
         setPredicted([]);
       }
-    } catch {
-      /* backend unreachable — the card shows its honest unset state */
+    } catch (e) {
+      setFpMsg(
+        `Could not load flight path: ${e instanceof Error ? e.message : "request failed"} — the card may not reflect the backend.`
+      );
     }
   }, [token]);
 
@@ -520,7 +522,13 @@ function MatchStripInner() {
             <div className="grid gap-2 sm:grid-cols-4">
               <select
                 value={fpMap}
-                onChange={(e) => setFpMap(e.target.value)}
+                onChange={(e) => {
+                  setFpMap(e.target.value);
+                  // POIs belong to a map — a stale selection from the
+                  // previous map would be submitted against the new one.
+                  setFpStart("");
+                  setFpEnd("");
+                }}
                 className="rounded border border-zinc-700 bg-[#121218] px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
                 aria-label="Map"
               >
@@ -603,7 +611,7 @@ function toDatetimeLocalValue(iso: string): string {
 
 export default function MatchStripPage() {
   return (
-    <RequireRole roles={["operator", "admin"]}>
+    <RequireRole roles={["operator", "admin", "director"]}>
       <MatchStripInner />
     </RequireRole>
   );

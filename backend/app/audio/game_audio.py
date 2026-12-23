@@ -78,7 +78,16 @@ class GameAudioCapture:
         self._record_path: Optional[Path] = None
         self._started_at: Optional[float] = None
         self._last_error: Optional[str] = None
+        self._stderr_file = None
         self._log = logger.bind(component="game_audio")
+
+    def _close_stderr_file(self) -> None:
+        fh, self._stderr_file = self._stderr_file, None
+        if fh is not None:
+            try:
+                fh.close()
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ #
     # probing
@@ -214,10 +223,15 @@ class GameAudioCapture:
             ]
             self._log.info("starting scrcpy audio capture", cmd=" ".join(cmd))
             try:
+                # stderr to a file, not a PIPE: nobody drains the pipe
+                # during a long capture and scrcpy would block once the
+                # 64K pipe buffer fills.
+                self._stderr_file = open(self.game_dir / "scrcpy_stderr.log", "wb")
                 self._proc = subprocess.Popen(
-                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+                    cmd, stdout=subprocess.DEVNULL, stderr=self._stderr_file
                 )
             except OSError as exc:
+                self._close_stderr_file()
                 self._last_error = f"failed to launch scrcpy: {scrub_db_error_text(exc)}"
                 return {"recording": False, "route": "none", "error": self._last_error}
             # Give scrcpy a moment: an immediate exit means the flags/device failed.
@@ -226,9 +240,13 @@ class GameAudioCapture:
             if rc is not None:
                 err = ""
                 try:
-                    _, err = self._proc.communicate(timeout=3)
+                    self._proc.wait(timeout=3)
+                    self._stderr_file.flush()
+                    err = (self.game_dir / "scrcpy_stderr.log").read_text(
+                        errors="replace")
                 except Exception:
                     pass
+                self._close_stderr_file()
                 self._proc = None
                 # Scrub the stderr tail at the producer: _last_error is
                 # logged below, returned in the error dict, and exposed
@@ -263,8 +281,11 @@ class GameAudioCapture:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                proc.wait(timeout=5)  # reap: no zombie
+        self._close_stderr_file()
         was = self._route
         self._route = "none"
+        self._started_at = None
         self._log.info("game audio capture stopped", route=was)
         return {"recording": False, "route": "none"}
 

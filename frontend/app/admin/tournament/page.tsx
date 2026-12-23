@@ -63,7 +63,7 @@ const EMPTY_FORM: TournamentFormState = {
   status: "",
   points_per_kill: "1",
   placement_points: '{\n  "1": 10\n}',
-  rules: '{\n  "match_point": {\n    "enabled": false,\n    "threshold": 55\n  }\n}',
+  rules: '{\n  "match_point": {\n    "enabled": false,\n    "mode": "points_threshold",\n    "points_threshold": 55\n  }\n}',
 };
 
 function formFromTournament(t: Tournament): TournamentFormState {
@@ -108,8 +108,23 @@ function TournamentForm({
       setLocalError("Tournament name is required.");
       return;
     }
-    if (form.points_per_kill.trim() !== "" && Number.isNaN(Number(form.points_per_kill))) {
-      setLocalError("Points per kill must be a number.");
+    if (
+      form.points_per_kill.trim() !== "" &&
+      (!Number.isInteger(Number(form.points_per_kill)) ||
+        Number(form.points_per_kill) < 0)
+    ) {
+      setLocalError("Points per kill must be a whole number, 0 or more.");
+      return;
+    }
+    if (
+      form.status.trim() &&
+      !["draft", "active", "completed", "archived", "inactive"].includes(
+        form.status.trim()
+      )
+    ) {
+      setLocalError(
+        "Status must be one of: draft, active, completed, archived, inactive."
+      );
       return;
     }
     const pp = parseJsonField(form.placement_points, "Placement points");
@@ -117,9 +132,26 @@ function TournamentForm({
       setLocalError(pp.error);
       return;
     }
+    if (
+      !pp.value ||
+      typeof pp.value !== "object" ||
+      Array.isArray(pp.value) ||
+      !Object.values(pp.value as Record<string, unknown>).every(
+        (v) => typeof v === "number" && Number.isInteger(v)
+      )
+    ) {
+      setLocalError(
+        'Placement points must be a JSON object mapping placement to whole points, e.g. {"1": 10, "2": 6}.'
+      );
+      return;
+    }
     const rules = parseJsonField(form.rules, "Rules");
     if (!rules.ok) {
       setLocalError(rules.error);
+      return;
+    }
+    if (!rules.value || typeof rules.value !== "object" || Array.isArray(rules.value)) {
+      setLocalError("Rules must be a JSON object.");
       return;
     }
     setLocalError(null);
@@ -146,12 +178,12 @@ function TournamentForm({
             placeholder="e.g. aegis-inv-2026"
           />
         </Field>
-        <Field label="Status" htmlFor="tour-status" hint='e.g. "upcoming", "live", "completed".'>
+        <Field label="Status" htmlFor="tour-status" hint="One of: draft, active, completed, archived, inactive. Blank keeps current status on edit.">
           <FieldInput
             id="tour-status"
             value={form.status}
             onChange={(v) => set("status", v)}
-            placeholder="e.g. upcoming"
+            placeholder="e.g. active"
           />
         </Field>
         <Field label="Points per kill" htmlFor="tour-ppk">
@@ -183,14 +215,14 @@ function TournamentForm({
       <Field
         label="Rules"
         htmlFor="tour-rules"
-        hint="JSON object. Match Point / Smash format is expressed under the match_point key: { &quot;match_point&quot;: { &quot;enabled&quot;: true, &quot;threshold&quot;: 55, &quot;name&quot;: &quot;Match Point&quot; } }. Extra keys are allowed."
+        hint="JSON object. Match Point / Smash format is expressed under the match_point key: { &quot;match_point&quot;: { &quot;enabled&quot;: true, &quot;mode&quot;: &quot;points_threshold&quot;, &quot;points_threshold&quot;: 55, &quot;name&quot;: &quot;Match Point&quot; } }. Extra keys are allowed."
       >
         <FieldTextArea
           id="tour-rules"
           value={form.rules}
           onChange={(v) => set("rules", v)}
           rows={7}
-          placeholder='{ "match_point": { "enabled": false, "threshold": 55 } }'
+          placeholder='{ "match_point": { "enabled": false, "mode": "points_threshold", "points_threshold": 55 } }'
         />
       </Field>
       {(localError || serverError) && (
@@ -267,8 +299,10 @@ function TournamentPageInner() {
       setServerError(null);
       try {
         if (editing) {
+          // PATCH, not PUT: PUT is full replacement and would reset
+          // fields this form does not carry (dates, prize pool, …).
           await apiFetch<ApiResult<Tournament>>(`/api/v1/tournament/${editing.id}`, {
-            method: "PUT",
+            method: "PATCH",
             body: payload,
             token,
           });

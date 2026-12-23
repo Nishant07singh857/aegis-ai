@@ -228,16 +228,17 @@ class TemporalFusion(nn.Module):
         # Temporal attention
         self.temporal_attention = nn.Sequential(
             nn.AdaptiveAvgPool3d(1),
-            nn.Conv3d(channels, channels // 4, 1),
+            nn.Conv3d(channels, max(1, channels // 4), 1),
             nn.ReLU(inplace=True),
-            nn.Conv3d(channels // 4, channels, 1),
+            nn.Conv3d(max(1, channels // 4), channels, 1),
             nn.Sigmoid(),
         )
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x shape: (B, T, C, H, W)
+        # x shape: (B, T, C, H, W); Conv3d wants (B, C, T, H, W).
         if x.size(1) < 2:
             return x.squeeze(1)
+        x = x.permute(0, 2, 1, 3, 4)
         
         # Temporal convolution
         out = self.temporal_conv(x)
@@ -247,8 +248,8 @@ class TemporalFusion(nn.Module):
         attn = self.temporal_attention(out)
         out = out * attn
         
-        # Take last frame as output
-        return out[:, -1]
+        # Take last frame as output: (B, C, H, W)
+        return out[:, :, -1]
 
 
 class FightDetectionModel(nn.Module):
@@ -307,8 +308,10 @@ class FightDetectionModel(nn.Module):
         )
         
         # CBAM attention for combat features
-        self.attention_stage3 = CBAMAttention(base_channels * 8)
-        self.attention_stage4 = CBAMAttention(base_channels * 16)
+        # p3 has base*4 channels, p4 has base*8 (was base*8/base*16:
+        # forward always raised a channel-mismatch RuntimeError).
+        self.attention_stage3 = CBAMAttention(base_channels * 4)
+        self.attention_stage4 = CBAMAttention(base_channels * 8)
         
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         # NECK (Feature Pyramid)
@@ -329,15 +332,19 @@ class FightDetectionModel(nn.Module):
         self.neck_bu2 = ConvBlock(base_channels * 8, base_channels * 8, 3, 2)
         
         # C2f for bottom-up fused features
-        self.neck_c2f3 = C2fBlock(base_channels * 8, base_channels * 8, 3)
-        self.neck_c2f4 = C2fBlock(base_channels * 16, base_channels * 16, 3)
+        # Bottom-up cats: p3_bu(base*4)+p4_out(base*8)=base*12 in;
+        # p4_bu(base*8)+p5(base*16)=base*24 in.
+        self.neck_c2f3 = C2fBlock(base_channels * 12, base_channels * 8, 3)
+        self.neck_c2f4 = C2fBlock(base_channels * 24, base_channels * 16, 3)
         
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         # TEMPORAL FUSION
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         if self.config.temporal_fusion:
+            # Temporal fusion runs on the raw input frames, so its
+            # channel count is input_channels, not a backbone width.
             self.temporal_fusion = TemporalFusion(
-                base_channels * 4, self.config.temporal_window
+                self.config.input_channels, self.config.temporal_window
             )
         
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -368,9 +375,9 @@ class FightDetectionModel(nn.Module):
         
         logger.info(
             f"FightDetectionModel initialized: "
-            f"backbone={config.backbone}, "
-            f"classes={config.num_classes}, "
-            f"temporal_fusion={config.temporal_fusion}"
+            f"backbone={self.config.backbone}, "
+            f"classes={self.config.num_classes}, "
+            f"temporal_fusion={self.config.temporal_fusion}"
         )
     
     def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

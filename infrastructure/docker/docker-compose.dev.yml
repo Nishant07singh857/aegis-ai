@@ -3,6 +3,8 @@
 #
 # Run from the repo root:
 #   docker compose -f infrastructure/docker/docker-compose.dev.yml up --build
+# Requires backend/.env.development to exist (compose env_file; copy
+# backend/.env.example and fill it in) — `make up` fails without it.
 #
 # Services:
 #   postgres  -> localhost:5432  (user aegis, db aegis)

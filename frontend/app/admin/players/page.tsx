@@ -120,7 +120,7 @@ function PlayerForm({
         />
       </Field>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="In-game name (IGN)" htmlFor="player-ign">
+        <Field label="In-game name (IGN)" htmlFor="player-ign" required>
           <FieldInput
             id="player-ign"
             value={form.ign}
@@ -194,8 +194,8 @@ function PlayersPageInner() {
   const { token, isAuthed, logout } = useAuth();
   const { toasts, show, dismiss } = useToast();
 
-  const playersList = useAdminList<Player>("/api/v1/players", token);
-  const teamsList = useAdminList<Team>("/api/v1/teams", token);
+  const playersList = useAdminList<Player>("/api/v1/players?limit=500", token);
+  const teamsList = useAdminList<Team>("/api/v1/teams?limit=500", token);
 
   const [query, setQuery] = useState("");
   const [teamFilter, setTeamFilter] = useState("");
@@ -268,7 +268,11 @@ function PlayersPageInner() {
         name: form.name.trim(),
         is_active: form.is_active,
       };
-      if (form.ign.trim()) payload.ign = form.ign.trim();
+      if (!form.ign.trim()) {
+        setServerError("In-game name (IGN) is required.");
+        return;
+      }
+      payload.ign = form.ign.trim();
       if (form.role) payload.role = form.role;
       if (form.team_id) payload.team_id = form.team_id;
       if (form.avatar_url.trim()) payload.avatar_url = form.avatar_url.trim();

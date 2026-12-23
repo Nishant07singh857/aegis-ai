@@ -479,7 +479,10 @@ async def test_leaderboard_update_emitted_on_standings_change():
     assert len(updates) == 1
     rankings = updates[0]["data"]["rankings"]
     assert rankings[0]["team_id"] == "t1"
-    assert rankings[0]["total_points"] == 15  # 10 chicken + 5 finishes
+    # 10 chicken + 5 finishes + 3 most-kills bonus (5 > 3); standings
+    # grand_total must agree with the match breakdown total (Phase 45 C5:
+    # previously the bonus was added to match_points only, giving 15).
+    assert rankings[0]["total_points"] == 18
 
 
 # ── M11: highlight triggers ──────────────────────────────────────

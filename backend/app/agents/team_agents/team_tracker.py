@@ -238,11 +238,18 @@ class TeamStateTracker:
         return (total_current / total_max * 100) if total_max > 0 else 0.0
     
     def is_eliminated(self) -> bool:
-        """Check if team is completely eliminated"""
+        """Check if team is completely eliminated.
+
+        Roster-size aware (Phase 45): the old ``full_dead_count == 4``
+        hard-code meant a short-handed roster could never be
+        eliminated, and the default alive_count=4 claimed a full
+        squad before any player was added.
+        """
         return (
-            self.alive_count == 0 
-            and self.knocked_count == 0 
-            and self.full_dead_count == 4
+            bool(self.players)
+            and self.alive_count == 0
+            and self.knocked_count == 0
+            and self.full_dead_count == len(self.players)
         )
     
     def is_wipable(self) -> bool:
@@ -311,6 +318,10 @@ class TeamTracker(BaseAgent):
             team_id=self.team.team_id,
         )
         self.team.players.append(player)
+        # Keep survival counts in sync with the actual roster — the
+        # dataclass default alive_count=4 otherwise survives into
+        # summaries for short-handed / on-demand rosters (Phase 45).
+        self._update_team_survival_counts()
         self._log.debug(f"Player added: {player_name} ({player_id})")
         return player
     
@@ -670,7 +681,10 @@ class TeamTracker(BaseAgent):
         dead = 0
         
         for player in self.team.players:
-            if player.state == PlayerState.ALIVE:
+            # REVIVING players can still act (PlayerStateTracker.is_alive);
+            # counting only ALIVE made alive_count disagree with
+            # get_alive_players() (Phase 45).
+            if player.state in (PlayerState.ALIVE, PlayerState.REVIVING):
                 alive += 1
             elif player.state == PlayerState.KNOCKED:
                 knocked += 1

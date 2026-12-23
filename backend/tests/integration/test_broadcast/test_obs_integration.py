@@ -258,16 +258,32 @@ class TestOBSClient:
     
     @pytest.mark.asyncio
     async def test_set_source_visibility(self, obs_client):
-        """Test setting source visibility"""
+        """Test setting source visibility (obs-websocket v5: resolve the
+        source name to its integer sceneItemId via GetSceneItemId first,
+        then SetSceneItemEnabled with that id — never the name)."""
         obs_client._ws = AsyncMock()
         obs_client._ws.send = AsyncMock()
-        obs_client._ws.recv = AsyncMock(return_value=json.dumps({
-            "op": 7, "d": {"requestId": "cmd_1", "requestStatus": {"result": True}}
-        }))
+        obs_client._ws.recv = AsyncMock(side_effect=[
+            json.dumps({
+                "op": 7, "d": {"requestId": "cmd_1",
+                               "requestStatus": {"result": True},
+                               "responseData": {"sceneItemId": 42}}
+            }),
+            json.dumps({
+                "op": 7, "d": {"requestId": "cmd_2",
+                               "requestStatus": {"result": True}}
+            }),
+        ])
         obs_client.state = ConnectionState.CONNECTED
-        
+
         result = await obs_client.set_source_visibility("Main Camera", "GameSource", True)
         assert result is True
+        sent = [json.loads(c[0][0])["d"] for c in obs_client._ws.send.call_args_list]
+        assert sent[0]["requestType"] == "GetSceneItemId"
+        assert sent[0]["requestData"] == {
+            "sceneName": "Main Camera", "sourceName": "GameSource"}
+        assert sent[1]["requestType"] == "SetSceneItemEnabled"
+        assert sent[1]["requestData"]["sceneItemId"] == 42
     
     @pytest.mark.asyncio
     async def test_set_volume(self, obs_client):

@@ -219,11 +219,13 @@ function ObserverInner() {
     }
   }, [token, teamId]);
 
-  const loadSlot = useCallback(async () => {
+  const loadSlot = useCallback(async (silent = false) => {
     if (!token || !teamId) return;
-    setSlotLoading(true);
-    setSlotError(null);
-    setSlotMissing(false);
+    if (!silent) {
+      setSlotLoading(true);
+      setSlotError(null);
+      setSlotMissing(false);
+    }
     try {
       const res = await apiFetch<SlotsResponse>("/api/v1/observers", {
         token,
@@ -233,14 +235,16 @@ function ObserverInner() {
       setSlot(mine);
       setSlotMissing(mine === null);
     } catch (e) {
-      setSlot(null);
-      setSlotError(
-        e instanceof ApiError
-          ? `Could not load your slot: ${e.body}`
-          : "Could not load your slot: network error.",
-      );
+      if (!silent) {
+        setSlot(null);
+        setSlotError(
+          e instanceof ApiError
+            ? `Could not load your slot: ${e.body}`
+            : "Could not load your slot: network error.",
+        );
+      }
     } finally {
-      setSlotLoading(false);
+      if (!silent) setSlotLoading(false);
     }
   }, [token, teamId]);
 
@@ -281,6 +285,10 @@ function ObserverInner() {
     void loadTeam();
     void loadSlot();
     void loadOtherTeams();
+    // Slot assignment/status changes in the control room must reach
+    // the observer phone without a manual reload.
+    const timer = setInterval(() => void loadSlot(true), 15000);
+    return () => clearInterval(timer);
   }, [teamId, loadTeam, loadSlot, loadOtherTeams]);
 
   /* ---- ingest ---- */

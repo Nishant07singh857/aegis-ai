@@ -80,13 +80,17 @@ def detect_encoder(configured: Optional[str] = None) -> Dict[str, Any]:
                 "configured nvenc but probe failed "
                 f"(gpu_present={gpu}, ffmpeg_nvenc={nvenc}); fell back to libx264"
             )
-    else:  # auto
+    else:  # auto (including unrecognised values, noted in reason)
+        if mode != "auto":
+            mode_note = f"unrecognised VIDEO_ENCODER={mode!r} treated as auto; "
+        else:
+            mode_note = ""
         if available:
-            encoder, reason = NVENC, "auto: GPU present and ffmpeg has h264_nvenc"
+            encoder, reason = NVENC, mode_note + "auto: GPU present and ffmpeg has h264_nvenc"
         else:
             encoder = LIBX264
             reason = (
-                "auto: NVENC unavailable "
+                mode_note + "auto: NVENC unavailable "
                 f"(gpu_present={gpu}, ffmpeg_nvenc={nvenc}); using libx264"
             )
     return {

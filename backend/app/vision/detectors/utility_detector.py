@@ -438,9 +438,13 @@ class UtilityDetector(BaseDetector):
         One episode emits once; suppression lasts 25s (smoke life)."""
         confirmed: List[UtilityInfo] = []
         seen_buckets = set()
+        _seen_this_call = set()
         for cand in candidates:
             bucket = ("smoke", round(cand.landing_position[0] / 60),
                       round(cand.landing_position[1] / 60))
+            if bucket in _seen_this_call:
+                continue  # same-frame duplicates are not 2 sightings
+            _seen_this_call.add(bucket)
             seen_buckets.add(bucket)
             if now - self._episode_emitted.get(bucket, -1e18) < 25.0:
                 continue  # episode already reported
@@ -529,9 +533,13 @@ class UtilityDetector(BaseDetector):
         small) and static signage (CV ~0) never confirm."""
         confirmed: List[UtilityInfo] = []
         frame_area = getattr(self, "_last_frame_area", _REF_AREA)
+        _seen_this_call = set()
         for cand in candidates:
             bucket = ("molotov", round(cand.landing_position[0] / 60),
                       round(cand.landing_position[1] / 60))
+            if bucket in _seen_this_call:
+                continue
+            _seen_this_call.add(bucket)
             hist = self._fire_sightings.setdefault(bucket, [])
             hist.append((now, cand.evidence.get("area_px", 0.0)))
             hist[:] = [(t, a) for (t, a) in hist if now - t <= 3.0]

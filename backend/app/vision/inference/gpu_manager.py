@@ -143,9 +143,8 @@ class GPUManager:
         self._running = False
         
         # Initialize devices
-        self._initialize_devices()
-        
         self._log = logger.bind(component="gpu_manager")
+        self._initialize_devices()
     
     def _initialize_devices(self) -> None:
         """Initialize GPU device tracking"""
@@ -244,10 +243,12 @@ class GPUManager:
             return allocation.allocation_id
         
         # Need to free memory
-        freed = self._free_memory(device, memory_mb)
-        
-        if freed >= memory_mb:
-            device.allocate(allocation)
+        # Only need to free the shortfall (incl. the 10% buffer
+        # can_allocate demands), not the whole allocation size.
+        shortfall = max(0.0, memory_mb * 1.1 - device.free_memory_mb)
+        freed = self._free_memory(device, shortfall)
+
+        if freed >= shortfall and device.allocate(allocation):
             self._lru_order.append(allocation.allocation_id)
             return allocation.allocation_id
         
@@ -287,7 +288,7 @@ class GPUManager:
         candidates = sorted(
             device.allocations.items(),
             key=lambda x: (
-                -x[1].priority,  # Higher priority = keep
+                x[1].priority,  # Lowest priority evicted first
                 x[1].last_used,  # Older = unload first
             )
         )

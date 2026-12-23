@@ -994,10 +994,22 @@ class ObserverPilotService:
             }
         decision_dict = suggestion["decision"]
         decision = self._decision_from_dict(decision_dict)
-        result = await self._execute(decision, now)
-        status = _result_field(result, "status")
         slot = int(suggestion["slot_number"])
-        del self._pending[slot]
+        # Claim the suggestion BEFORE awaiting the executor (Phase 45):
+        # two concurrent approvals must not both tap. A failed
+        # execution restores it so the operator can retry/reject.
+        if self._pending.get(slot) is suggestion:
+            del self._pending[slot]
+        try:
+            result = await self._execute(decision, now)
+        except Exception:
+            self._pending.setdefault(slot, suggestion)
+            raise
+        status = _result_field(result, "status")
+        if status == "blocked_kill_switch" and not (_result_field(result, "taps_sent", 0) or 0):
+            # Switch flipped after the approve check: docstring
+            # invariant is the suggestion stays pending (Phase 45 QA).
+            self._pending.setdefault(slot, suggestion)
         self.journal.record({
             "ts": now,
             "slot_number": slot,

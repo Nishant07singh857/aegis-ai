@@ -153,6 +153,9 @@ class KillFeedTrainer:
             save_period=c.save_period,
             **aug,
         )
+        if c.freeze_backbone_layers > 0:
+            # Was silently ignored unless also set on the model config.
+            kwargs["freeze"] = c.freeze_backbone_layers
         if c.resume_weights:
             kwargs["resume"] = c.resume_weights
         return kwargs

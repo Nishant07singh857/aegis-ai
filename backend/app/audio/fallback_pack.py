@@ -127,7 +127,10 @@ def find_fallback_wav(
 ) -> Optional[Path]:
     """Any rendered generic line for a language (rotates by time so the
     same clip does not repeat back-to-back), or None if pack is empty."""
-    base = fallback_dir(audio_dir) / (language or "en")
+    lang = (language or "en").strip().lower()
+    if lang not in GENERIC_LINES:
+        return None  # whitelist: no path traversal via language
+    base = fallback_dir(audio_dir) / lang
     if not base.exists():
         return None
     wavs = sorted(base.glob("*.wav"))
@@ -142,7 +145,7 @@ def fallback_text_for(path: Path, audio_dir: Optional[Path] = None) -> Optional[
     try:
         if manifest.exists():
             data = json.loads(manifest.read_text())
-            return data.get(path.name)
+            return data.get(path.name) if isinstance(data, dict) else None
     except Exception:
         pass
     return None

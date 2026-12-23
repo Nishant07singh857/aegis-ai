@@ -21,6 +21,7 @@ expected to win ~91% of the time (10:1 odds). The K-factor controls
 how fast ratings move: higher K = more volatile.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -45,7 +46,10 @@ def expected_score(rating_a: float, rating_b: float) -> float:
     Returns a probability in [0, 1]. Symmetric: expected_score(a, b)
     == 1 - expected_score(b, a).
     """
-    return 1.0 / (1.0 + 10.0 ** ((rating_b - rating_a) / ELO_DIVISOR))
+    # Clamp the exponent: a huge rating gap must saturate to 0/1,
+    # not raise OverflowError.
+    exponent = max(-300.0, min(300.0, (rating_b - rating_a) / ELO_DIVISOR))
+    return 1.0 / (1.0 + 10.0 ** exponent)
 
 
 def update_rating(
@@ -76,7 +80,7 @@ def update_rating(
         raise ValueError(
             f"outcome must be 1.0 (win), 0.5 (draw) or 0.0 (loss), got {outcome!r}"
         )
-    if k_factor <= 0:
+    if not math.isfinite(k_factor) or k_factor <= 0:
         raise ValueError(f"k_factor must be positive, got {k_factor!r}")
 
     exp_a = expected_score(rating_a, rating_b)
@@ -139,6 +143,8 @@ class RatingStore:
         Returns:
             (new_rating_a, new_rating_b).
         """
+        if player_a == player_b:
+            raise ValueError("a player cannot record a match against themselves")
         k = self.k_factor if k_factor is None else k_factor
         old_a, old_b = self.get(player_a), self.get(player_b)
         new_a, new_b = update_rating(old_a, old_b, outcome, k)
@@ -158,6 +164,8 @@ class RatingStore:
 
     def leaderboard(self, top_n: int = 10) -> List[Tuple[str, float]]:
         """Top ``top_n`` players by rating, descending."""
+        if top_n <= 0:
+            return []
         return sorted(self._ratings.items(), key=lambda kv: kv[1], reverse=True)[:top_n]
 
 

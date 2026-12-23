@@ -201,12 +201,25 @@ def record_match(
     t_start = time.monotonic()
     interval = 1.0 / fps
 
+    # Peek the first frame BEFORE truncating timestamps.csv / creating
+    # the video, so an empty source cannot destroy a previous recording
+    # that happens to share this out_dir.
+    source_iter = iter(source)
+    try:
+        first_frame = next(source_iter)
+    except StopIteration:
+        raise RuntimeError("No frames were captured — nothing was recorded.")
+
+    def _chained():
+        yield first_frame
+        yield from source_iter
+
     try:
         csv_file = open(ts_path, "w", newline="", encoding="utf-8")
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow(["frame_idx", "epoch_ts"])
 
-        for frame in source:
+        for frame in _chained():
             if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] != 3:
                 raise ValueError(
                     "frame_source must yield BGR numpy arrays with shape (H, W, 3); "
@@ -262,10 +275,10 @@ def record_match(
             csv_file.close()
 
     if frames_written == 0:
-        # Don't leave a bogus empty recording behind.
-        for path in (video_path, ts_path):
-            if os.path.exists(path):
-                os.remove(path)
+        # Only the timestamps file we just created may be removed; a
+        # pre-existing video at video_path is not ours to delete.
+        if os.path.exists(ts_path):
+            os.remove(ts_path)
         raise RuntimeError("No frames were captured — nothing was recorded.")
 
     elapsed = time.monotonic() - t_start
@@ -319,7 +332,7 @@ def main(argv: Optional[list] = None) -> int:
             duration=args.duration,
             frame_size=(args.width, args.height),
         )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         print(f"ERROR: {scrub_db_error_text(exc)}", file=sys.stderr)
         return 1
     print(f"Wrote {result.video_path} ({result.frames_written} frames, "

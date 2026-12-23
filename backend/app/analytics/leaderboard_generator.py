@@ -138,7 +138,9 @@ class LeaderboardGenerator:
         # Assign ranks
         for i, entry in enumerate(entries):
             entry.rank = i + 1
-            entry.rank_change = entry.previous_rank - entry.rank
+            entry.rank_change = (
+                entry.previous_rank - entry.rank if entry.previous_rank > 0 else 0
+            )
         
         # Highlight notable changes
         for entry in entries:

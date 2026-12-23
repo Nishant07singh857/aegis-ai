@@ -40,10 +40,14 @@ async def list_teams(
     service: TeamService = Depends(get_team_service),
     scope: Optional[str] = Depends(require_team_scope),
 ):
-    teams = await service.list_teams(skip=skip, limit=limit)
     if scope is not None:
-        # Phase 16: observers see ONLY their assigned team.
+        # Phase 16: observers see ONLY their assigned team. Scope
+        # BEFORE pagination, else an observer whose team sorts past
+        # the requested page sees an empty list.
+        teams = await service.list_teams(skip=0, limit=500)
         teams = [t for t in teams if t.id == scope]
+        return {"data": teams[skip:skip + limit]}
+    teams = await service.list_teams(skip=skip, limit=limit)
     return {"data": teams}
 
 

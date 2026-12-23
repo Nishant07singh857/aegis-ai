@@ -50,8 +50,8 @@ function FormBadges({ results }: { results: FormData['results'] }) {
 }
 
 function HotIndicator({ wins, count }: { wins: number; count: number }) {
-  if (wins < 4) return null;
   const { reducedMotion } = useAnimationStyle();
+  if (wins < 4) return null;
   return (
     <span
       className={`${reducedMotion ? '' : 'ag-badge'} ml-1 inline-flex items-center gap-1 rounded-full bg-[#f5b301]/15 px-2.5 py-1 font-mono text-xs font-black tracking-widest text-[#f5b301]`}

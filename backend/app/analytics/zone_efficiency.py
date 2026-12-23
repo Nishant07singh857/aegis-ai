@@ -30,6 +30,7 @@ analytics API; there is no background writer inventing history.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 
@@ -46,15 +47,30 @@ def compute_zone_efficiency(observations: Iterable[Mapping[str, Any]]) -> Option
             proximity_terms.append(1.0)
         else:
             dist = o.get("distance_to_edge", o.get("distance_to_zone_edge"))
-            if dist is None:
+            try:
+                dist_value = float(dist) if dist is not None else None
+            except (TypeError, ValueError):
+                dist_value = None
+            if dist_value is None or math.isnan(dist_value):
                 proximity_terms.append(0.0)
             else:
-                proximity_terms.append(1.0 / (1.0 + float(dist) / 200.0))
+                # Negative distances are sensor noise, not "inside":
+                # clamp at the edge (also avoids the -200 singularity).
+                dist_value = max(0.0, dist_value)
+                proximity_terms.append(1.0 / (1.0 + dist_value / 200.0))
     proximity = sum(proximity_terms) / len(proximity_terms)
 
-    dangers = [
-        float(o["danger_level"]) for o in obs if o.get("danger_level") is not None
-    ]
+    dangers = []
+    for o in obs:
+        raw = o.get("danger_level")
+        if raw is None:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value):
+            dangers.append(max(0.0, min(100.0, value)))
     safety = 1.0 - (sum(dangers) / len(dangers) / 100.0) if dangers else 1.0
 
     score = 100.0 * (0.5 * in_zone_fraction + 0.3 * proximity + 0.2 * safety)

@@ -9,7 +9,8 @@ class ProductionState:
     last_switch_time: float = 0.0
     switches_in_last_minute: int = 0
     manual_override_active: bool = False
+    replay_end_time: float = 0.0
     
     def lock_for_replay(self, duration: float):
         self.is_replay_active = True
-        self.replay_end_time = time.time() + duration
+        self.replay_end_time = time.time() + max(0.0, duration)

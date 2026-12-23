@@ -2,7 +2,9 @@
 """
 AEGIS AI - Survival Analysis Model
 Predicts team survival time and placement probability.
-Uses Cox proportional hazards + XGBoost ensemble.
+Rule-based heuristic by default (labelled as such in every result);
+    an externally trained model may be loaded via load(). There is no
+    Cox/XGBoost training code in this module.
 """
 
 import time
@@ -123,16 +125,17 @@ class SurvivalPrediction:
     # Confidence
     confidence: float = 0.5
     model_version: str = ""
+    model_name: str = ""
 
 
 class SurvivalModel:
     """
     Predicts team survival time and placement probability.
     
-    Uses survival analysis techniques:
-    - Cox proportional hazards for risk scoring
-    - XGBoost for placement prediction
-    - Ensemble for final probability
+    Uses a rule-based heuristic by default, or an externally trained
+    model loaded via load() when one is supplied. Results carry
+    model_name so heuristic output is never passed off as a trained
+    survival model.
     
     Features (25+):
     - Team state (HP, players, resources)
@@ -179,12 +182,17 @@ class SurvivalModel:
             X = self.scaler.transform(X)
         
         # Calculate survival probability
+        model_name = "survival_rule_based_heuristic"
         if self.cox_model is not None:
             try:
                 risk_score = float(self.cox_model.predict(X)[0])
-                survival_prob = 1.0 / (1.0 + np.exp(risk_score))
+                # Overflow-safe sigmoid of -risk_score.
+                e = float(np.exp(-abs(risk_score)))
+                survival_prob = e / (1.0 + e) if risk_score > 0 else 1.0 / (1.0 + e)
+                model_name = "survival_external_model"
             except Exception:
                 survival_prob = self._rule_based_survival(features)
+                model_name = "survival_rule_based_heuristic (external model failed)"
         else:
             survival_prob = self._rule_based_survival(features)
         
@@ -202,10 +210,12 @@ class SurvivalModel:
             placement = self._estimate_placement(features)
         
         # Calculate placement probabilities
-        win_prob = max(0.01, survival_prob ** 3)
-        top3_prob = min(0.95, survival_prob ** 1.5)
-        top5_prob = min(0.95, survival_prob)
+        # Coherence: win <= top3 <= top5 <= top10 (the old win floor
+        # of 0.01 could exceed top3 for a doomed team).
         top10_prob = min(0.98, survival_prob ** 0.5)
+        top5_prob = min(top10_prob, 0.95, survival_prob)
+        top3_prob = min(top5_prob, 0.95, survival_prob ** 1.5)
+        win_prob = min(top3_prob, survival_prob ** 3)
         
         # Determine risk level
         risk_level = self._determine_risk(survival_prob)
@@ -226,7 +236,8 @@ class SurvivalModel:
             estimated_placement=placement,
             top_risk_factors=risk_factors,
             protective_factors=protective_factors,
-            confidence=round(0.6 + 0.1 * features.teams_alive / 16, 4),
+            confidence=round(max(0.0, min(1.0, 0.6 + 0.1 * features.teams_alive / 16)), 4),
+            model_name=model_name,
         )
     
     def _rule_based_survival(self, features: SurvivalFeatures) -> float:
@@ -272,7 +283,8 @@ class SurvivalModel:
         if features.is_fighting:
             base += 1
         
-        return max(1, min(16, base))
+        cap = features.teams_alive if features.teams_alive > 0 else 16
+        return max(1, min(cap, base))
     
     def _determine_risk(self, prob: float) -> SurvivalRisk:
         """Determine risk level"""

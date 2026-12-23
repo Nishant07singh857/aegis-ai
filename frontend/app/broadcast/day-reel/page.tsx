@@ -88,7 +88,8 @@ function fmtDuration(ms: number): string {
 
 function DayReelPageInner() {
   const { token, role } = useAuth();
-  const canOperate = role === "operator" || role === "admin";
+  const canOperate =
+    role === "operator" || role === "admin" || role === "director" || role === "spotter";
 
   const [reel, setReel] = useState<DayReel | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +108,13 @@ function DayReelPageInner() {
       setReel(data);
       const list = await apiFetch<HighlightRender[]>("/api/v1/replay/renders", {
         token: token ?? undefined,
-      }).catch(() => [] as HighlightRender[]);
+      }).catch((e: unknown) => {
+        // Unknown render state must not masquerade as "not rendered".
+        setRenderMsg(
+          `Render status unavailable: ${e instanceof Error ? e.message : "request failed"} — segments below may already be rendered.`
+        );
+        return [] as HighlightRender[];
+      });
       setRenders(
         Object.fromEntries((list ?? []).map((r) => [r.moment_id, r])),
       );
@@ -376,7 +383,7 @@ function DayReelPageInner() {
  *  operator-gates Play. Viewers are NOT redirected away. */
 export default function DayReelPage() {
   return (
-    <RequireRole roles={["viewer", "operator", "admin", "director"]}>
+    <RequireRole roles={["viewer", "operator", "admin", "director", "spotter", "observer"]}>
       <DayReelPageInner />
     </RequireRole>
   );

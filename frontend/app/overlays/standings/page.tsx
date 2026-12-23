@@ -30,6 +30,7 @@ import { resolveTemplate } from '@/lib/graphics';
 import { OverlayRoot, ConnBadge } from '@/components/overlay-kit';
 
 function clampRows(raw: string | null): number {
+  if (raw === null || raw.trim() === "") return 10;
   const n = Number(raw);
   if (!Number.isFinite(n)) return 10;
   return Math.min(20, Math.max(3, Math.round(n)));

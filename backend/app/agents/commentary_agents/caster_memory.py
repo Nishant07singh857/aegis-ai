@@ -3,6 +3,11 @@
 AEGIS AI - Caster Memory
 Stores historical context for richer commentary.
 Remembers past matches, player histories, tournament storylines.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -125,6 +130,9 @@ class CasterMemory(BaseAgent):
             )
         
         memory = self.player_memory[player_id]
+        memory.player_name = player_name or memory.player_name
+        memory.team_name = team_name or memory.team_name
+        memory.tournament_kills += kills
         memory.total_kills += kills
         memory.total_damage += damage
         memory.last_match_kills = kills
@@ -165,7 +173,9 @@ class CasterMemory(BaseAgent):
             )
         
         memory = self.team_memory[team_id]
-        memory.tournament_placement = placement
+        memory.team_name = team_name or memory.team_name
+        if placement:
+            memory.tournament_placement = placement
         
         if was_win:
             memory.total_wins += 1
@@ -176,8 +186,10 @@ class CasterMemory(BaseAgent):
         if rival and rival not in memory.rivalry_teams:
             memory.rivalry_teams.append(rival)
         
-        # Update form
-        if placement <= 3:
+        # Update form (placement 0 = unknown, never 'hot')
+        if not placement:
+            pass
+        elif placement <= 3:
             memory.recent_form = "hot"
         elif placement <= 8:
             memory.recent_form = "stable"
@@ -186,8 +198,15 @@ class CasterMemory(BaseAgent):
     
     def remember_storyline(self, storyline: TournamentStoryline) -> None:
         """Add a tournament storyline"""
+        is_new = storyline.storyline_id not in self.storylines
         self.storylines[storyline.storyline_id] = storyline
-        self.context.storylines.append(storyline)
+        if is_new:
+            self.context.storylines.append(storyline)
+        else:
+            self.context.storylines = [
+                storyline if x.storyline_id == storyline.storyline_id else x
+                for x in self.context.storylines
+            ]
         self._log.info(f"Storyline added: {storyline.title}")
     
     def remember_moment(self, description: str, importance: float) -> None:
@@ -281,7 +300,7 @@ class CasterMemory(BaseAgent):
         if not team_a or not team_b:
             return None
         
-        is_rivalry = team_b_id in team_a.rivalry_teams
+        is_rivalry = team_b_id in team_a.rivalry_teams or team_a_id in team_b.rivalry_teams
         
         return {
             "team_a": team_a.team_name,
@@ -318,7 +337,7 @@ class CasterMemory(BaseAgent):
     
     def get_recently_mentioned(self, limit: int = 5) -> List[str]:
         """Get recently mentioned topics"""
-        return list(self.recently_mentioned)[-limit:]
+        return list(self.recently_mentioned)[-limit:] if limit > 0 else []
     
     def should_mention(self, topic: str, cooldown: float = 30.0) -> bool:
         """Check if topic should be mentioned (not recently used)"""
@@ -397,7 +416,7 @@ class CasterMemory(BaseAgent):
         return {
             "players_remembered": len(self.player_memory),
             "teams_remembered": len(self.team_memory),
-            "active_storylines": len(self.storylines),
+            "active_storylines": sum(1 for x in self.storylines.values() if x.is_active),
             "memorable_moments": len(self.context.memorable_moments),
             "match_count": self.context.match_count,
         }

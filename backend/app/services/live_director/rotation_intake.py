@@ -99,11 +99,13 @@ def _clean_poi(value: Any) -> Optional[str]:
 
 
 def _as_float(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return None
     try:
         out = float(value)
     except (TypeError, ValueError):
         return None
-    return out
+    return out if math.isfinite(out) else None
 
 
 def translate_rotation_event(event: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -201,14 +203,10 @@ def translate_potential_fight(event: Dict[str, Any]) -> Optional[Dict[str, Any]]
     """
     if not isinstance(event, dict):
         return None
-    teams = [
-        t
-        for t in (
-            _clean_team(raw)
-            for raw in (event.get("teams") or event.get("teams_involved") or [])
-        )
-        if t is not None
-    ]
+    raw_teams = event.get("teams") or event.get("teams_involved") or []
+    if isinstance(raw_teams, str):
+        raw_teams = [raw_teams]
+    teams = [t for t in (_clean_team(raw) for raw in raw_teams) if t is not None]
     if not teams:
         return None
     conf = _as_float(event.get("confidence"))

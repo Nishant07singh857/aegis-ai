@@ -136,10 +136,12 @@ class ReplayBuffer:
     def prune(self, now: Optional[float] = None) -> int:
         """Drop events older than the window. Returns count removed."""
         cutoff = (now if now is not None else time.time()) - self.window_seconds
-        removed = 0
-        while self._events and self._events[0].ts < cutoff:
-            self._events.popleft()
-            removed += 1
+        # Full scan (Phase 45): events can arrive out of order, so an
+        # old event behind a fresh head must still expire.
+        before = len(self._events)
+        self._events = deque(
+            (e for e in self._events if e.ts >= cutoff), maxlen=50_000)
+        removed = before - len(self._events)
         if removed:
             logger.debug("ReplayBuffer pruned", removed=removed, remaining=len(self._events))
         return removed
@@ -157,6 +159,8 @@ class ReplayBuffer:
     def recent(self, limit: int = 100, now: Optional[float] = None) -> List[BufferedEvent]:
         """Newest ``limit`` events, oldest first. Prunes first."""
         self.prune(now=now)
+        if limit <= 0:
+            return []
         return list(self._events)[-limit:]
 
     def __len__(self) -> int:  # pragma: no cover - trivial

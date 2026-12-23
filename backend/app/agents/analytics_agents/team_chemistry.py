@@ -3,6 +3,11 @@
 AEGIS AI - Team Chemistry Analyzer
 Analyzes team synergy, coordination patterns,
 and overall team chemistry for performance optimization.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -470,6 +475,9 @@ class TeamChemistryAnalyzer(BaseAgent):
                     )
                 
                 pair = self.pair_tracking[team_id][pair_key]
+                _names = {p.get("player_id"): p.get("player_name", "") for p in players}
+                pair.player_a_name = _names.get(pid_a, "") or pair.player_a_name
+                pair.player_b_name = _names.get(pid_b, "") or pair.player_b_name
                 
                 # Update pair stats
                 pair.shared_kills += sum(
@@ -596,6 +604,7 @@ class TeamChemistryAnalyzer(BaseAgent):
         self.team_scores.clear()
         self.pair_tracking.clear()
         self.recent_events.clear()
+        self._last_analysis_inputs.clear()
         self._log.info("Team chemistry analyzer reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -620,9 +629,12 @@ class TeamChemistryAnalyzer(BaseAgent):
         self._last_periodic_refresh = now
 
         for team_id, inputs in list(self._last_analysis_inputs.items()):
-            try:
-                score = self.analyze_team_chemistry(**inputs)
-            except Exception:
+            # Do NOT re-run analyze_team_chemistry on the same inputs:
+            # that recounts the same match every 60s (matches_analyzed,
+            # trend, pair shared_kills all inflate). Publish the
+            # already-computed score.
+            score = self.team_scores.get(team_id)
+            if score is None:
                 continue
             try:
                 await self.event_bus.publish(

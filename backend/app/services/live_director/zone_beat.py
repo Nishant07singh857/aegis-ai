@@ -90,6 +90,8 @@ def _team_ids(raw: Any) -> List[str]:
     guessed.
     """
     out: List[str] = []
+    if isinstance(raw, str):
+        raw = [raw]
     for item in raw or []:
         if isinstance(item, dict):
             team_id = item.get("team_id")

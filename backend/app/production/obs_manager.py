@@ -48,9 +48,15 @@ class OBSManager:
         
     async def start(self):
         logger.info("Initializing OBS Production Infrastructure...")
-        await self.ws.connect()
-        asyncio.create_task(self.health.ping_loop())
-        logger.info("OBS Infrastructure Online.")
+        connected = await self.ws.connect()
+        self._health_task = asyncio.create_task(self.health.ping_loop())
+        if connected:
+            logger.info("OBS Infrastructure Online.")
+        else:
+            # Dormant mock: never claim online when nothing connected.
+            logger.warning("OBS not connected (dormant production stack); "
+                           "health monitor running, no commands will reach OBS.")
+        return connected
 
     async def handle_director_event(self, event_payload: dict):
         """Consumes events directly from the Event Bus"""
@@ -58,6 +64,9 @@ class OBSManager:
         
         if action == "SWITCH_POV":
             team = event_payload.get("target_team")
+            if not team:
+                logger.warning("SWITCH_POV without target_team ignored")
+                return
             await self.router.route_to_team(team)
             
         elif action == "TRIGGER_REPLAY":
@@ -66,7 +75,8 @@ class OBSManager:
         elif action == "MANUAL_OVERRIDE":
             self.state.manual_override_active = True
             target = event_payload.get("target")
-            await self.ws.send_command("SetCurrentProgramScene", {"sceneName": target})
+            if target:
+                await self.ws.send_command("SetCurrentProgramScene", {"sceneName": target})
             
         elif action == "FAILSAFE_TEST":
             await self.failsafe.trigger_emergency_recovery()

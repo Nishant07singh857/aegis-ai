@@ -77,6 +77,9 @@ class AudioMixer:
     # ------------------------------------------------------------------ #
     @staticmethod
     def _clamp(value: float) -> float:
+        value = float(value)
+        if value != value:  # NaN would poison PCM gain downstream
+            return 1.0
         return max(0.0, min(1.5, value))
 
     def set_levels(
@@ -91,7 +94,7 @@ class AudioMixer:
             if game_volume is not None:
                 self.game_volume = self._clamp(game_volume)
             if master_mute is not None:
-                self.master_mute = master_mute
+                self.master_mute = bool(master_mute)
             self.updated_at = time.time()
             self._save()
             return self.to_dict()

@@ -239,7 +239,18 @@ class NodeRegistry:
             )
             return
 
-        await self._register()
+        try:
+            await self._register()
+        except Exception as exc:
+            # Ping succeeded but registration failed: same graceful
+            # standalone degradation (start() must never raise).
+            self._redis_ok = False
+            self._standalone = True
+            logger.warning(
+                "Node registration failed — running STANDALONE",
+                error=scrub_db_error_text(exc),
+            )
+            return
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_loop(), name="node-registry-heartbeat"
         )

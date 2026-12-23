@@ -3,6 +3,11 @@
 AEGIS AI - Player Profiler
 Classifies player playstyles, strengths, weaknesses,
 and creates detailed player profiles for commentary and analysis.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -89,6 +94,8 @@ class PlayerProfile:
     avg_survival_time: float = 0.0
     headshot_percentage: float = 0.0
     clutch_rate: float = 0.0
+    _clutch_attempts_total: int = field(default=0, repr=False)
+    _clutch_wins_total: int = field(default=0, repr=False)
     avg_engagement_distance: float = 0.0
     
     # Tendencies
@@ -233,7 +240,9 @@ class PlayerProfiler(BaseAgent):
     def _update_stats(self, profile: PlayerProfile, stats: Dict[str, Any]) -> None:
         """Update profile statistics"""
         
-        n = max(1, profile.matches_analyzed)
+        # matches_analyzed counts PRIOR matches (incremented after
+        # update); max(1, n) halved every first-match average.
+        n = profile.matches_analyzed
         
         # Update averages
         profile.avg_kills = (profile.avg_kills * n + stats.get("kills", 0)) / (n + 1)
@@ -244,9 +253,11 @@ class PlayerProfiler(BaseAgent):
         
         # Update percentages
         headshots = stats.get("headshots", 0)
-        total_kills = stats.get("kills", 1)
+        total_kills = stats.get("kills", 0) or 0
+        if total_kills <= 0:
+            total_kills = 1  # 0 kills -> 0% below, never ZeroDivision
         profile.headshot_percentage = (
-            profile.headshot_percentage * n + (headshots / total_kills * 100)
+            profile.headshot_percentage * n + ((headshots / total_kills * 100) if stats.get('kills') else 0)
         ) / (n + 1)
         
         # Update tendencies
@@ -260,6 +271,15 @@ class PlayerProfiler(BaseAgent):
             profile.solo_push_tendency * n + stats.get("solo_kills", 0) / max(1, stats.get("kills", 1))
         ) / (n + 1)
         
+        # Clutch rate (was never updated: skill/strengths read a
+        # permanent 0.0). Cumulative attempts/wins when evidenced.
+        attempts = stats.get("clutch_attempts", 0) or 0
+        wins = stats.get("clutch_wins", 0) or 0
+        if attempts:
+            profile._clutch_attempts_total += attempts
+            profile._clutch_wins_total += wins
+            profile.clutch_rate = profile._clutch_wins_total / profile._clutch_attempts_total
+
         # Update engagement distance
         if stats.get("engagement_distance", 0) > 0:
             profile.avg_engagement_distance = (
@@ -494,7 +514,11 @@ class PlayerProfiler(BaseAgent):
         """Update weapon preferences"""
         
         weapons = stats.get("weapons_used", {})
-        
+        if isinstance(weapons, (list, tuple, set)):
+            weapons = {w: 1 for w in weapons}
+        elif not isinstance(weapons, dict):
+            weapons = {}
+
         for weapon, kills in weapons.items():
             if weapon not in profile.weapon_proficiency:
                 profile.weapon_proficiency[weapon] = 0

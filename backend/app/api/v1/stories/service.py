@@ -652,6 +652,22 @@ class StoryService:
     async def upsert_settings(
         self, tournament_id: Optional[str], settings: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
+        valid_types = {t.value for t in StoryType}
+        # Dedupe by story_type (last wins): no unique constraint backs
+        # this table, so duplicates would persist as twin rows.
+        valid = list(
+            {s["story_type"]: s for s in settings
+             if s.get("story_type") in valid_types}.values()
+        )
+        if settings and not valid:
+            # Refuse rather than delete-then-insert-nothing: an
+            # all-invalid payload used to silently wipe the settings.
+            from fastapi import HTTPException, status
+
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="No valid story_type in settings payload.",
+            )
         # Delete-then-insert: the nullable tournament_id key can't rely on a
         # unique constraint (NULLs are distinct in Postgres).
         existing = (
@@ -666,10 +682,7 @@ class StoryService:
         for row in existing:
             await self.db.delete(row)
 
-        valid_types = {t.value for t in StoryType}
-        for s in settings:
-            if s.get("story_type") not in valid_types:
-                continue
+        for s in valid:
             self.db.add(
                 StorySetting(
                     tournament_id=tournament_id,

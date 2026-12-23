@@ -185,7 +185,9 @@ function OperatorPanel({ onChanged }: { onChanged: () => void }) {
 
 export default function CeremonyPage() {
   const { token } = useAuth();
-  const { isOperator } = useRole();
+  const { role } = useRole();
+  const isOperator =
+    role === "admin" || role === "operator" || role === "director" || role === "spotter";
   const [state, setState] = useState<CeremonySnapshot | null>(null);
   const { latest } = useBroadcastSocket(['ceremony.step']);
   const frame = latest['ceremony.step'] as CeremonySnapshot | undefined;

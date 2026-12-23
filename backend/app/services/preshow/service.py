@@ -63,12 +63,17 @@ class PreshowService:
         self, callback: Callable[[Dict[str, Any]], Awaitable[None]]
     ) -> None:
         """Register an async ``callback(message)`` invoked on state changes."""
-        self._listeners.append(callback)
+        if callback not in self._listeners:
+            self._listeners.append(callback)
 
     async def _notify(self, state: Dict[str, Any]) -> None:
         message = {"type": WS_MESSAGE_TYPE, "data": state}
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception as exc:  # one bad listener blocks nobody
+                logger.warning("preshow listener failed",
+                               error=scrub_db_error_text(exc)[:200])
 
     # ── reads ────────────────────────────────────────────────────
 

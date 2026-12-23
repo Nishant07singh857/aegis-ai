@@ -14,7 +14,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 import structlog
 import numpy as np
-import torch
+try:
+    import torch
+except ImportError:  # CPU-only / no-torch installs must still import
+    torch = None  # type: ignore
 from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.inference")
@@ -121,7 +124,7 @@ class InferenceWorker(mp.Process):
         """Main worker loop - runs in separate process"""
         
         # Set GPU device
-        if torch.cuda.is_available():
+        if torch is not None and torch.cuda.is_available():
             torch.cuda.set_device(self.gpu_id)
             logger.info(f"Worker {self.worker_id} using GPU {self.gpu_id}: {torch.cuda.get_device_name(self.gpu_id)}")
         
@@ -145,11 +148,13 @@ class InferenceWorker(mp.Process):
                 result = self._process_task(task)
                 
                 # Send result back
-                self.output_queue.put((task.task_id, result))
+                self.output_queue.put((task.task_id, result, task.status.value, task.error))
                 
                 self._total_processed += 1
                 
             except Exception as e:
+                if type(e).__name__ == "Empty":  # queue timeout: idle, not error
+                    continue
                 logger.error(f"Worker {self.worker_id} error: {scrub_db_error_text(e)}")
                 self._total_errors += 1
         
@@ -187,6 +192,8 @@ class InferenceWorker(mp.Process):
                 show_log=False,
             )
         elif model_type == "torch":
+            if torch is None:
+                raise RuntimeError('torch not installed')
             return torch.jit.load(model_path)
         elif model_type == "tensorrt":
             # TensorRT engine loading
@@ -272,7 +279,7 @@ class InferenceWorker(mp.Process):
         frame = cv2.resize(task.frame, task.model_input_size)
         tensor = torch.from_numpy(frame).permute(2, 0, 1).unsqueeze(0).float() / 255.0
         
-        if torch.cuda.is_available():
+        if torch is not None and torch.cuda.is_available():
             tensor = tensor.cuda()
         
         with torch.no_grad():
@@ -287,7 +294,7 @@ class InferenceWorker(mp.Process):
     def _cleanup(self) -> None:
         """Cleanup GPU memory"""
         self._models.clear()
-        if torch.cuda.is_available():
+        if torch is not None and torch.cuda.is_available():
             torch.cuda.empty_cache()
     
     def stop(self) -> None:
@@ -326,6 +333,7 @@ class WorkerPool:
         
         # Task tracking
         self._pending_tasks: Dict[str, InferenceTask] = {}
+        self._completed_tasks: Dict[str, InferenceTask] = {}
         self._task_counter = 0
         
         # Round-robin worker assignment
@@ -410,17 +418,20 @@ class WorkerPool:
         self._total_submitted += 1
         
         # Submit to worker queue
-        try:
-            self.input_queues[worker_idx].put_nowait(task)
-        except Exception:
-            # Queue full - try next worker
-            for i in range(self.num_workers):
-                try:
-                    self.input_queues[i].put_nowait(task)
-                    break
-                except Exception:
-                    continue
-        
+        submitted = False
+        for i in [worker_idx] + [j for j in range(self.num_workers) if j != worker_idx]:
+            try:
+                self.input_queues[i].put_nowait(task)
+                submitted = True
+                break
+            except Exception:
+                continue
+        if not submitted:
+            # Was: silently dropped, pending forever, caller told success.
+            self._pending_tasks.pop(task.task_id, None)
+            self._total_submitted -= 1
+            raise RuntimeError("All inference worker queues are full")
+
         return task.task_id
     
     async def submit_batch(self, tasks: List[InferenceTask]) -> List[str]:
@@ -454,14 +465,24 @@ class WorkerPool:
             try:
                 # Check for results (non-blocking)
                 if not self.output_queue.empty():
-                    task_id, result = self.output_queue.get_nowait()
-                    
+                    payload = self.output_queue.get_nowait()
+                    task_id, result = payload[0], payload[1]
+                    status = payload[2] if len(payload) > 2 else None
+                    error = payload[3] if len(payload) > 3 else None
                     task = self._pending_tasks.pop(task_id, None)
                     if task:
                         task.result = result
-                        self._total_completed += 1
-                        
-                        # Call callback if set
+                        task.error = error
+                        task.completed_at = time.time()
+                        task.status = (TaskStatus.FAILED if status == "failed"
+                                       else TaskStatus.COMPLETED)
+                        if task.status == TaskStatus.FAILED:
+                            self._total_failed += 1
+                        else:
+                            self._total_completed += 1
+                        self._completed_tasks[task_id] = task
+                        if len(self._completed_tasks) > 1000:
+                            self._completed_tasks.pop(next(iter(self._completed_tasks)))
                         if task.callback:
                             try:
                                 if asyncio.iscoroutinefunction(task.callback):
@@ -470,7 +491,7 @@ class WorkerPool:
                                     task.callback(task)
                             except Exception as e:
                                 logger.error(f"Task callback error: {scrub_db_error_text(e)}")
-                
+
                 await asyncio.sleep(0.001)  # Small sleep to prevent CPU spin
                 
             except asyncio.CancelledError:
@@ -479,26 +500,23 @@ class WorkerPool:
                 logger.error(f"Result collection error: {scrub_db_error_text(e)}")
     
     async def wait_for_task(self, task_id: str, timeout: float = 30.0) -> Optional[InferenceTask]:
-        """Wait for a specific task to complete"""
-        
+        """Wait for task completion (completed tasks are retained)."""
         start_time = time.time()
-        
         while time.time() - start_time < timeout:
+            done = self._completed_tasks.pop(task_id, None)
+            if done is not None:
+                return done
             task = self._pending_tasks.get(task_id)
-            
-            if task is None or task.is_complete:
+            if task is not None and task.is_complete:
+                self._pending_tasks.pop(task_id, None)
                 return task
-            
             await asyncio.sleep(0.01)
-        
-        # Timeout
         task = self._pending_tasks.pop(task_id, None)
         if task:
             task.status = TaskStatus.TIMEOUT
             self._total_failed += 1
-        
         return task
-    
+
     def get_stats(self) -> Dict[str, Any]:
         """Get worker pool statistics"""
         return {

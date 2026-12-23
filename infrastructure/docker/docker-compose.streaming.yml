@@ -71,7 +71,9 @@ services:
       # neither, the streamer fails fast instead of capturing NO FEED.
       # (Overlay-only DIRECTOR_URLs skip this — they embed no game feed.)
       FEED_TOKEN: ${FEED_TOKEN:-}
-      AEGIS_BACKEND_URL: ${AEGIS_BACKEND_URL:-}
+      # Defaults to the compose backend service; override only if the
+      # backend runs elsewhere.
+      AEGIS_BACKEND_URL: ${AEGIS_BACKEND_URL:-http://backend:8000}
       AEGIS_API_KEY: ${AEGIS_API_KEY:-}
     deploy:
       resources:

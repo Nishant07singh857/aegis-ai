@@ -147,12 +147,14 @@ class TransitionController:
         if transition.transition_type == TransitionType.SLIDE:
             settings["direction"] = transition.direction
         
+        # OBS expects the transition's NAME (e.g. "Cut", "Slide Up"),
+        # not its kind ("cut_transition") — the kind is rejected.
         response = await self.obs.send_command("SetCurrentSceneTransition", {
-            "transitionName": transition.transition_type.value,
+            "transitionName": transition.name,
         })
         
         if response.success:
-            duration = duration_ms or transition.duration_ms
+            duration = max(0, duration_ms) if duration_ms is not None else transition.duration_ms
             await self.obs.send_command("SetCurrentSceneTransitionDuration", {
                 "transitionDuration": duration,
             })

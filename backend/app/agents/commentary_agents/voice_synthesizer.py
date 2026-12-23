@@ -396,13 +396,14 @@ class VoiceSynthesizer(BaseAgent):
             return None
         
         # Check cache
-        cache_key = self._get_cache_key(text, profile_id, style)
+        cache_key = self._get_cache_key(text, profile_id, style, emotion_params)
         if cache and cache_key in self.audio_cache:
             self.total_cache_hits += 1
             hit = self.audio_cache[cache_key]
-            if hit.source == "live":
-                hit.source = "cache"
-            return hit
+            # Return a copy labelled cache; mutating the stored object
+            # permanently relabelled the original live synthesis.
+            import dataclasses as _dc
+            return _dc.replace(hit, source="cache")
         
         # Apply emotion modulation
         voice_params = self._apply_emotion_modulation(
@@ -746,17 +747,21 @@ class VoiceSynthesizer(BaseAgent):
     # CACHE MANAGEMENT
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     
-    def _get_cache_key(self, text: str, profile_id: str, style: Optional[VoiceStyle]) -> str:
-        """Generate cache key"""
-        key_parts = [text, profile_id, style.value if style else "default"]
+    def _get_cache_key(self, text: str, profile_id: str, style: Optional[VoiceStyle],
+                       emotion_params: Optional[Dict[str, float]] = None) -> str:
+        """Generate cache key (emotion changes the rendering, so it
+        must be part of the key or a calm line serves a hyped request)."""
+        emo = ",".join(f"{k}={emotion_params[k]}" for k in sorted(emotion_params or {}))
+        key_parts = [text, profile_id, style.value if style else "default", emo]
         return hashlib.md5("_".join(key_parts).encode()).hexdigest()
     
     def _add_to_cache(self, key: str, audio: SynthesizedAudio) -> None:
         """Add to audio cache"""
-        if len(self.audio_cache) >= self.cache_max_size:
-            # Remove oldest entry
-            oldest_key = next(iter(self.audio_cache))
-            del self.audio_cache[oldest_key]
+        if self.cache_max_size <= 0:
+            return
+        if key not in self.audio_cache:
+            while len(self.audio_cache) >= self.cache_max_size:
+                del self.audio_cache[next(iter(self.audio_cache))]
         
         self.audio_cache[key] = audio
     

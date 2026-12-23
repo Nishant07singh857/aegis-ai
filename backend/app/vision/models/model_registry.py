@@ -339,32 +339,26 @@ class ModelRegistry:
         return missing
     
     def get_load_order(self, model_names: List[str]) -> List[str]:
-        """Get correct load order respecting dependencies"""
-        
-        loaded = set()
-        order = []
-        
+        """Dependency-first load order; cycles/missing deps are safe."""
+        loaded, visiting, order = set(), set(), []
+
         def load_with_deps(name: str):
-            if name in loaded:
-                return
-            
+            if name in loaded or name in visiting:
+                return  # done, or dependency cycle: break it
             entry = self.models.get(name)
-            if entry:
-                for dep in entry.depends_on:
-                    load_with_deps(dep)
-                
-                loaded.add(name)
-                order.append(name)
-        
+            if entry is None:
+                return  # missing dependency: skip, do not invent
+            visiting.add(name)
+            for dep in entry.depends_on:
+                load_with_deps(dep)
+            visiting.discard(name)
+            loaded.add(name)
+            order.append(name)
+
         for name in model_names:
             load_with_deps(name)
-        
         return order
-    
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # STATISTICS
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    
+
     def get_model_info(self, model_name: str) -> Optional[Dict[str, Any]]:
         """Get detailed model information"""
         entry = self.models.get(model_name)

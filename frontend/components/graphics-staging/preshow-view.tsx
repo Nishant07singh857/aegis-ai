@@ -108,7 +108,18 @@ function CountdownView({ target }: { target: string | null }) {
       </div>
     );
   }
-  const live = new Date(target).getTime() <= now;
+  const targetMs = new Date(target).getTime();
+  if (!Number.isFinite(targetMs)) {
+    return (
+      <div style={SHELL}>
+        <div style={KICKER}>AEGIS Broadcast</div>
+        <h1 style={{ fontSize: 'clamp(2.5rem, 7vw, 5rem)', margin: 0, letterSpacing: '0.12em' }}>
+          LIVE SOON
+        </h1>
+      </div>
+    );
+  }
+  const live = targetMs <= now;
   return (
     <div style={SHELL}>
       <div style={KICKER}>AEGIS Broadcast · Starting in</div>
@@ -161,7 +172,9 @@ function FlightPathMap({ flightPath }: { flightPath?: PreshowFlightPath | null }
     flightPath.start &&
     flightPath.end &&
     flightPath.start.x != null &&
-    flightPath.end.x != null
+    flightPath.start.y != null &&
+    flightPath.end.x != null &&
+    flightPath.end.y != null
       ? flightPath
       : null;
   const sx = real ? (real.start!.x as number) * 400 : 40;

@@ -63,6 +63,8 @@ def run_auto_labeler(
     output_dir: str = "dataset/yolo_training",
     val_split: float = 0.15,
 ):
+    if not 0.0 < val_split < 1.0:
+        raise ValueError(f"val_split must be in (0, 1), got {val_split!r}")
     frames_path = Path(frames_dir)
     out = Path(output_dir)
 
@@ -76,8 +78,7 @@ def run_auto_labeler(
         logger.error("No frames found!", path=str(frames_path))
         return
 
-    random.seed(42)
-    random.shuffle(all_frames)
+    random.Random(42).shuffle(all_frames)  # local RNG: no global seed side effect
     val_count  = max(1, int(len(all_frames) * val_split))
     val_set    = set(f.name for f in all_frames[:val_count])
 

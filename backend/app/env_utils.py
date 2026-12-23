@@ -13,6 +13,7 @@ invents a default.
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Optional
 
@@ -25,7 +26,7 @@ def env_positive_float(name: str) -> Optional[float]:
         value = float(raw)
     except ValueError:
         return None
-    return value if value > 0 else None
+    return value if value > 0 and math.isfinite(value) else None
 
 
 __all__ = ["env_positive_float"]

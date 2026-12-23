@@ -122,7 +122,7 @@ class ADBController:
     
     async def disconnect_device(self, serial: str) -> bool:
         """Disconnect from device"""
-        await self._run_adb(f"-s {serial} disconnect")
+        await self._run_adb(f"disconnect {serial}")  # adb disconnect takes no -s
         self.connected_devices.pop(serial, None)
         return True
     
@@ -407,15 +407,20 @@ class ADBController:
                 key, value = line.split(':', 1)
                 info[key.strip().lower()] = value.strip()
         
+        def _num(key, cast, default):
+            try:
+                return cast(info.get(key, default))
+            except (TypeError, ValueError):
+                return default
         return {
-            "level": int(info.get("level", 0)),
-            "temperature": float(info.get("temperature", 25)) / 10,
-            "voltage": int(info.get("voltage", 0)),
+            "level": _num("level", int, 0),
+            "temperature": _num("temperature", float, 250) / 10,
+            "voltage": _num("voltage", int, 0),
             "health": info.get("health", "unknown"),
             "status": info.get("status", "unknown"),
             "technology": info.get("technology", "unknown"),
         }
-    
+
     async def get_memory_info(self, serial: str) -> Dict[str, Any]:
         """Get memory information"""
         result = await self._run_adb(f"-s {serial} shell dumpsys meminfo")
@@ -457,10 +462,10 @@ class ADBController:
     async def _run_adb(self, command: str) -> str:
         """Run an ADB command"""
         try:
-            cmd = f"{self.adb_path} {command}"
-            
-            process = await asyncio.create_subprocess_shell(
-                cmd,
+            # exec (not shell): serials/text cannot inject shell syntax
+            import shlex
+            process = await asyncio.create_subprocess_exec(
+                self.adb_path, *shlex.split(command),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -473,7 +478,7 @@ class ADBController:
             return stdout.decode()
             
         except Exception as e:
-            self._log.error(f"ADB command failed: {command} - {scrub_db_error_text(e)}")
+            self._log.error(f"ADB command failed: {scrub_db_error_text(e)}")  # command may carry a room password
             return ""
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

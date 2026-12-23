@@ -111,8 +111,23 @@ function useLiveMatchId(token: string | null): string | null {
         if (!cancelled) setMatchId(null);
       }
     })();
+    // A match starting after the panel mounts must enable Generate.
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const body = await apiFetch<{ data?: { id?: string } }>(
+            "/api/v1/matches/live",
+            { token: token ?? undefined }
+          );
+          if (!cancelled) setMatchId(body.data?.id ?? null);
+        } catch {
+          if (!cancelled) setMatchId(null);
+        }
+      })();
+    }, 15000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [token]);
   return matchId;
@@ -223,6 +238,12 @@ export function StorytellingPanel({ token }: { token: string | null }) {
   // Load per-tournament settings (visible to all panel roles; writable by
   // director/admin only).
   useEffect(() => {
+    // GET /stories/settings is director/admin only — an operator
+    // (read-only preview) must not fire it and eat a permanent 403.
+    if (!canControl) {
+      setSettingsLoading(false);
+      return;
+    }
     let cancelled = false;
     setSettingsLoading(true);
     getStorySettings(token)
@@ -242,7 +263,7 @@ export function StorytellingPanel({ token }: { token: string | null }) {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, canControl]);
 
   const storiesByType = useMemo(() => {
     const groups = new Map<string, Story[]>();
@@ -611,7 +632,13 @@ export function StorytellingPanel({ token }: { token: string | null }) {
               Default template and animation style per story type. Trigger
               uses these unless a story has its own pickers set above.
             </p>
-            {settingsLoading && <Loading label="Loading settings" />}
+            {!canControl && (
+              <p className="text-sm text-white/50">
+                Saved defaults are director/admin only — preview uses the
+                default template and slide animation.
+              </p>
+            )}
+            {canControl && settingsLoading && <Loading label="Loading settings" />}
             {settingsError && (
               <div className="mb-3">
                 <ErrorState
@@ -620,7 +647,7 @@ export function StorytellingPanel({ token }: { token: string | null }) {
                 />
               </div>
             )}
-            {!settingsLoading && !settingsError && settingsDraft && (
+            {canControl && !settingsLoading && !settingsError && settingsDraft && (
               <div className="space-y-2.5">
                 {knownTypes.length === 0 && (
                   <p className="text-sm text-white/50">

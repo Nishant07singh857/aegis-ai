@@ -18,7 +18,7 @@ class FrameIngestionManager:
         self.source = source
         self.name = name
         self.target_fps = target_fps
-        self.frame_queue = queue.Queue(maxsize=queue_size)
+        self.frame_queue = queue.Queue(maxsize=max(1, queue_size))  # 0 = unbounded in queue.Queue
         
         self.cap = None
         self.is_running = False
@@ -58,7 +58,7 @@ class FrameIngestionManager:
     def _ingestion_loop(self):
         """Dedicated thread loop for fetching frames."""
         self.start_time = time.time()
-        frame_time = 1.0 / self.target_fps
+        frame_time = 1.0 / max(0.1, self.target_fps)
 
         while self.is_running:
             start_fetch = time.time()
@@ -124,14 +124,17 @@ class FrameIngestionManager:
                     frames_dropped=self.frames_dropped)
 
     def get_latest_frame(self) -> Optional[dict]:
-        """Called by the GPU Inference pipeline to pull the next frame."""
+        """Get the LATEST frame, draining stale queued frames."""
         try:
-            return self.frame_queue.get(timeout=0.1)
+            latest = self.frame_queue.get(timeout=0.1)
         except queue.Empty:
             return None
+        while True:
+            try:
+                latest = self.frame_queue.get_nowait()
+            except queue.Empty:
+                return latest
 
-
-# ── Testing Example ────────────────────────────────────────────────────────
 if __name__ == "__main__":
     # Example usage: Ingesting from local webcam or OBS Virtual Camera (device 0 or 1)
     # For a real tournament, this could be "rtmp://localhost:1935/live/stream"

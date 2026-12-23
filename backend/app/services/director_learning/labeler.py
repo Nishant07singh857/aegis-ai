@@ -292,8 +292,9 @@ class OutcomeLabeler:
         Coverage is claimed from this moment onward only."""
         if self._started:
             return
-        if self._coverage_start is None:
-            self._coverage_start = self._clock()
+        # Coverage is claimed only from THIS start: a stop/start gap
+        # was not tracked, so decisions inside it must be skipped.
+        self._coverage_start = self._clock()
         if self._bus is not None:
             self._bus.subscribe(
                 subscriber_id=SUBSCRIBER_ID,
@@ -423,7 +424,10 @@ class OutcomeLabeler:
 
     def _prune(self, now: float) -> None:
         cutoff = now - EVENT_RETENTION_S
-        if self._events and self._events[0]["ts"] < cutoff:
+        # Events may arrive out of order: filter unconditionally, not
+        # only when the head is old, or stale events leak and the
+        # coverage watermark understates what was pruned.
+        if any(e["ts"] < cutoff for e in self._events):
             self._events = [e for e in self._events if e["ts"] >= cutoff]
             self._expired_before = max(self._expired_before, cutoff)
             live_fights = {e["fight_id"] for e in self._events if e["fight_id"]}
@@ -723,11 +727,15 @@ class OutcomeLabeler:
             "fight_id": chal_fight,
         }
 
-        # good_call — the landing produced real combat.
-        combat, kills = self._window_events(
+        # good_call/fizzle judge the LANDING target: with neither a
+        # fight nor a team there is no target, and zero correlated
+        # combat would fabricate a fizzle. Premature-exit below can
+        # still judge the incumbent that was left.
+        has_target = chal_fight is not None or chal_team is not None
+        combat, kills = ([], []) if not has_target else self._window_events(
             ts, ts + GOOD_CALL_WINDOW_S, chal_fight, chal_team
         )
-        if len(combat) >= GOOD_CALL_MIN_COMBAT or len(kills) >= GOOD_CALL_MIN_KILLS:
+        if has_target and (len(combat) >= GOOD_CALL_MIN_COMBAT or len(kills) >= GOOD_CALL_MIN_KILLS):
             specs.append(
                 {
                     "label": "good_call",
@@ -751,7 +759,7 @@ class OutcomeLabeler:
             # (within covered, retained time up to now).
             window_combat, _ = self._window_events(ts, ts + fizzle_window, chal_fight, chal_team)
             later_combat, _ = self._window_events(ts + fizzle_window, now, chal_fight, chal_team)
-            if not window_combat and not later_combat:
+            if has_target and not window_combat and not later_combat:
                 extended_silence = now >= ts + fizzle_window + 30.0
                 specs.append(
                     {

@@ -234,11 +234,18 @@ class CommentaryModeService:
         try:
             if self._state_file.exists():
                 data = json.loads(self._state_file.read_text())
-                self._default_mode = CommentaryMode(data.get("default_mode", "bilingual_blend"))
+                # An invalid default must not discard valid per-match
+                # overrides (previously the ValueError aborted _load).
+                try:
+                    self._default_mode = CommentaryMode(
+                        data.get("default_mode", "bilingual_blend"))
+                except ValueError:
+                    logger.warning("invalid persisted default_mode, using bilingual_blend")
+                valid = {m.value for m in CommentaryMode}
                 self._per_match = {
                     k: CommentaryMode(v)
                     for k, v in (data.get("per_match") or {}).items()
-                    if v in CommentaryMode._value2member_map_
+                    if v in valid
                 }
                 self.updated_by = data.get("updated_by")
                 logger.info("commentary mode state restored", path=str(self._state_file))

@@ -116,8 +116,6 @@ class OverlayServer:
         try:
             import websockets
             
-            self._running = True
-            
             self._server = await websockets.serve(
                 self._handle_connection,
                 self.host,
@@ -127,6 +125,7 @@ class OverlayServer:
                 max_size=2**20,  # 1MB max message
             )
             
+            self._running = True
             self._log.info(f"Overlay server started on ws://{self.host}:{self.port}")
             
         except ImportError:
@@ -154,6 +153,7 @@ class OverlayServer:
         if self._server:
             self._server.close()
             await self._server.wait_closed()
+            self._server = None
         
         self._log.info("Overlay server stopped")
     
@@ -202,9 +202,11 @@ class OverlayServer:
         
         self.clients.pop(client.client_id, None)
         
-        # Remove from type index
-        if client.overlay_type in self.clients_by_type:
-            self.clients_by_type[client.overlay_type].remove(client.client_id)
+        # Remove from every type index (safe if never registered or
+        # re-registered): .remove() on an absent id raised ValueError.
+        for ids in self.clients_by_type.values():
+            while client.client_id in ids:
+                ids.remove(client.client_id)
         
         self._log.info(f"Overlay disconnected: {client.client_id}")
     
@@ -220,7 +222,14 @@ class OverlayServer:
             if msg_type == "register":
                 overlay_type = data.get("overlay_type", "custom")
                 try:
-                    client.overlay_type = OverlayType(overlay_type)
+                    new_type = OverlayType(overlay_type)
+                    # Re-registering moves the client: drop the stale
+                    # entry under the old type so broadcasts to the old
+                    # type stop reaching it.
+                    for ids in self.clients_by_type.values():
+                        while client.client_id in ids:
+                            ids.remove(client.client_id)
+                    client.overlay_type = new_type
                     self.clients_by_type[client.overlay_type].append(client.client_id)
                     
                     await self._send_message(client, {
@@ -239,7 +248,9 @@ class OverlayServer:
             # Handle channel subscriptions
             elif msg_type == "subscribe":
                 channels = data.get("channels", [])
-                client.subscribed_channels.update(channels)
+                if isinstance(channels, (list, tuple, set)):
+                    client.subscribed_channels.update(
+                        c for c in channels if isinstance(c, str))
                 
                 await self._send_message(client, {
                     "type": "subscribed",
@@ -270,16 +281,20 @@ class OverlayServer:
     # MESSAGING
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     
-    async def _send_message(self, client: OverlayClient, data: Dict[str, Any]) -> None:
+    async def _send_message(self, client: OverlayClient, data: Dict[str, Any]) -> bool:
         """Send a message to a specific client"""
         try:
             if client.websocket:
-                data["timestamp"] = time.time()
-                await client.websocket.send(json.dumps(data))
+                payload = dict(data)  # never mutate the caller's dict
+                payload["timestamp"] = time.time()
+                await client.websocket.send(json.dumps(payload))
                 client.messages_sent += 1
                 self._total_messages += 1
+                return True
+            return False
         except Exception as e:
             self._log.error(f"Failed to send to {client.client_id}: {scrub_db_error_text(e)}")
+            return False
     
     async def broadcast_to_type(
         self,
@@ -295,8 +310,8 @@ class OverlayServer:
         for client_id in client_ids:
             client = self.clients.get(client_id)
             if client and client.websocket:
-                await self._send_message(client, data)
-                sent += 1
+                if await self._send_message(client, data):
+                    sent += 1
         
         return sent
     
@@ -309,10 +324,10 @@ class OverlayServer:
         
         sent = 0
         
-        for client in self.clients.values():
+        for client in list(self.clients.values()):
             if client.websocket:
-                await self._send_message(client, data)
-                sent += 1
+                if await self._send_message(client, data):
+                    sent += 1
         
         return sent
     
@@ -321,8 +336,7 @@ class OverlayServer:
         
         client = self.clients.get(client_id)
         if client:
-            await self._send_message(client, data)
-            return True
+            return await self._send_message(client, data)
         return False
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

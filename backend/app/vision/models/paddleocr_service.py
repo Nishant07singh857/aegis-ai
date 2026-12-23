@@ -256,7 +256,9 @@ class PaddleOCRService:
         # Check cache
         cache_key = ""
         if use_cache and self.config.cache_results:
-            cache_key = self._get_cache_key(target)
+            # ROI in key: cached bboxes carry the full-image offset, so
+            # identical crop content at another ROI must not hit.
+            cache_key = self._get_cache_key(target) + f"|{roi or self.config.roi}"
             cached = self._cache.get(cache_key)
             if cached:
                 cache_time, cache_result = cached
@@ -270,6 +272,12 @@ class PaddleOCRService:
             
             # Parse results
             lines = self._parse_results(raw_results)
+            if roi or self.config.roi:
+                # Bboxes are in crop coordinates; report full-image ones.
+                _r = roi or self.config.roi
+                for _line in lines:
+                    _x, _y, _w, _h = _line.bbox
+                    _line.bbox = (_x + _r[0], _y + _r[1], _w, _h)
             
             # Merge nearby text if enabled
             if self.config.merge_boxes:
@@ -414,7 +422,7 @@ class PaddleOCRService:
     def _get_cache_key(self, image: np.ndarray) -> str:
         """Generate cache key for image"""
         import hashlib
-        return hashlib.md5(image.tobytes()).hexdigest()
+        return hashlib.md5(str(image.shape).encode() + str(image.dtype).encode() + image.tobytes()).hexdigest()
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # UTILITIES

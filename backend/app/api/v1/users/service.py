@@ -150,7 +150,8 @@ class UserService:
         return User(
             username=username,
             hashed_password=password_hash,
-            email=email.strip() if email else f"{username.lower()}@{SYNTHETIC_EMAIL_DOMAIN}",
+            email=(email or "").strip()
+            or f"{username.lower()}@{SYNTHETIC_EMAIL_DOMAIN}",
             full_name=(full_name.strip() if full_name else username),
             role=role,
             tournament_id=tournament_id,
@@ -301,9 +302,13 @@ class UserService:
         # after flush, before the surrounding commit: if commit then
         # fails, sockets were closed for a still-active user — the
         # fail-closed direction; they reconnect and re-authenticate.
-        if is_active is False:
+        if password is not None or is_active is False:
+            # Password reset must also kill live sessions: a reset is
+            # how a compromised account is taken back.
             await ws_sessions.revoke_user(str(user.id))
-        elif is_active is True:
+        if is_active is True:
+            # After any password-reset revocation above: old sockets
+            # stay closed, but new logins may register again.
             ws_sessions.clear_revocation(str(user.id))
         return user
 

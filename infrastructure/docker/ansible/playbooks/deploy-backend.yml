@@ -1,1 +1,13 @@
-# Auto-generated placeholder for deploy-backend.yml
+# NOT IMPLEMENTED — deliberate fail-fast stub (Phase 45 audit).
+# This playbook used to be a 1-line placeholder comment, which Ansible
+# either rejects or runs as an empty play. Deployment today is Docker
+# Compose + scripts/deploy-*.sh; see docs/STREAMING.md / compose headers.
+# Implement real tasks here before removing the fail task.
+- name: deploy-backend.yml is not implemented
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Refuse to pretend-deploy
+      ansible.builtin.fail:
+        msg: "deploy-backend.yml is not implemented — use docker compose + scripts/deploy-backend.sh / deploy-frontend.sh"

@@ -329,8 +329,15 @@ class SafetyController(BaseAgent):
             self.safety_state.is_replay = False
     
     def _apply_lock(self, duration: float, reason: str) -> None:
-        """Apply a safety lock"""
-        self.safety_state.locked_until = time.time() + duration
+        """Apply a safety lock (never shorten an existing longer lock).
+
+        record_switch applies final-zone (12s) then fight (6s) locks;
+        overwriting shortened the final-zone lock to 6s (Phase 45).
+        """
+        until = time.time() + duration
+        if until <= self.safety_state.locked_until:
+            return
+        self.safety_state.locked_until = until
         self.safety_state.lock_reason = reason
         self._log.debug(f"Safety lock applied: {reason} ({duration}s)")
     

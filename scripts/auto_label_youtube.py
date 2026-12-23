@@ -5,7 +5,6 @@ Killfeed is always top-left (per Visual Bible: x 0-18%, y 4-20%).
 Detect text-like horizontal blobs in that region using MSER/contours.
 Outputs YOLO-format dataset.
 """
-import os
 import shutil
 from pathlib import Path
 import cv2
@@ -118,6 +117,7 @@ def label_frames(input_dir: Path, output_base: Path):
                 stats["errors"] += 1
                 continue
             
+            is_val = (i % 10 == 9)
             # Skip non-gameplay frames (menus, graphics, pre-show)
             if not is_gameplay(img):
                 # Non-gameplay → negative (not killfeed training data)
@@ -129,7 +129,6 @@ def label_frames(input_dir: Path, output_base: Path):
                 continue
             
             bbox, conf = detect_killfeed_region(img)
-            is_val = (i % 10 == 9)
             
             if bbox and conf >= HIGH_CONF:
                 dest_img = (images_val if is_val else images_train) / fp.name
@@ -155,6 +154,7 @@ def label_frames(input_dir: Path, output_base: Path):
                 
         except Exception as e:
             stats["errors"] += 1
+            print(f"  error on {fp.name}: {e}", flush=True)
         
         if (i + 1) % 2000 == 0:
             print(f"  {input_dir.name}: {i+1}/{len(frames)} "
@@ -164,7 +164,8 @@ def label_frames(input_dir: Path, output_base: Path):
 
 
 def main():
-    base = Path.home() / "workspace/aegis-ai"
+    # Repo root relative to this script, not a hardcoded home path.
+    base = Path(__file__).resolve().parent.parent
     frames_base = base / "data" / "frames"
     output_base = base / "data" / "youtube_dataset"
     

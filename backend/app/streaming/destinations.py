@@ -105,7 +105,11 @@ def custom_url(base_url: str) -> str:
             CUSTOM_RTMP_KEY is missing or empty.
     """
     base = (base_url or "").strip().rstrip("/")
-    if not base or not base.lower().startswith(("rtmp://", "rtmps://")):
+    # Require an actual host: "rtmp://" / "rtmp:///live" passed the old
+    # prefix check and produced a dead FFmpeg tee output.
+    host = base.split("://", 1)[1].split("/", 1)[0] if "://" in base else ""
+    if (not base or not base.lower().startswith(("rtmp://", "rtmps://"))
+            or not host or any(c.isspace() for c in base)):
         raise DestinationError(
             "Cannot stream to custom destination: custom_rtmp_url must be an "
             "rtmp:// or rtmps:// URL."
@@ -136,7 +140,9 @@ def build_destination_urls(
         raise DestinationError("At least one destination is required.")
 
     built: List[Tuple[str, str]] = []
-    for name in destinations:
+    # Dedupe (order-preserving): duplicates would make FFmpeg push the
+    # same ingest twice through the tee muxer.
+    for name in dict.fromkeys(destinations):
         if name == "youtube":
             built.append((name, youtube_url()))
         elif name == "twitch":

@@ -128,6 +128,7 @@ class AgentMetrics:
         
         if success:
             self.successful_ticks += 1
+            self.consecutive_errors = 0
         else:
             self.failed_ticks += 1
         
@@ -521,6 +522,8 @@ class BaseAgent(ABC):
             except Exception as e:
                 self._log.error(f"Event processing error: {_scrub_error_text(e)}")
                 self.metrics.events_dropped += 1
+                self._event_queue.task_done()
+                processed += 1
     
     async def _health_check_loop(self) -> None:
         """Background health monitoring loop"""
@@ -613,8 +616,10 @@ class BaseAgent(ABC):
     async def _on_event_received(self, record: EventRecord) -> None:
         """Callback when an event is received from the event bus"""
         try:
-            # Add to queue for processing
-            await self._event_queue.put(record)
+            # Non-blocking: Queue.put() would WAIT for space, so the
+            # QueueFull drop path could never fire and the bus
+            # callback would stall behind a full queue.
+            self._event_queue.put_nowait(record)
         except asyncio.QueueFull:
             self.metrics.events_dropped += 1
             self._log.warning("Event queue full - dropping event")

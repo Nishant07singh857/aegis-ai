@@ -48,6 +48,7 @@ in this module, deliberately.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional
 
 #: Centre band: centroid within this fraction of the safe radius from
@@ -129,7 +130,15 @@ def evaluate_center_hold(
         dwell = float(dwell_s) if dwell_s is not None else None
     except (TypeError, ValueError):
         return None
-    if radius <= 0 or dist_centre < 0:
+    if not all(math.isfinite(v) for v in (radius, dist_centre)) or radius <= 0 or dist_centre < 0:
+        return None
+    if dwell is not None and not math.isfinite(dwell):
+        return None
+    try:
+        edge = float(distance_to_edge_px) if distance_to_edge_px is not None else None
+    except (TypeError, ValueError):
+        return None
+    if edge is not None and not math.isfinite(edge):
         return None
     centre_band_px = CENTER_BAND_FRACTION * radius
     if dist_centre > centre_band_px:
@@ -144,11 +153,7 @@ def evaluate_center_hold(
         "poi_name": poi.get("name"),
         "poi_type": "compound",
         "distance_to_centre_px": round(dist_centre, 1),
-        "distance_to_edge_px": (
-            round(float(distance_to_edge_px), 1)
-            if distance_to_edge_px is not None
-            else None
-        ),
+        "distance_to_edge_px": round(edge, 1) if edge is not None else None,
         "safe_radius_px": round(radius, 1),
         "centre_band_px": round(centre_band_px, 1),
         "centre_band_fraction": CENTER_BAND_FRACTION,

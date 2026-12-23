@@ -54,8 +54,8 @@ class CommentaryContext:
     
     # Match state
     zone_phase: int = 0
-    teams_alive: int = 16
-    players_alive: int = 64
+    teams_alive: int = 0  # 0 = unknown; never fabricate a lobby size
+    players_alive: int = 0
     match_time: float = 0.0
     match_name: str = ""
     tournament_name: str = ""
@@ -143,8 +143,8 @@ class CommentaryContext:
             "count": self.kill_count,
             "time": f"{self.time_span:.1f}" if self.time_span > 0 else "",
             "enemies": self.enemies_remaining,
-            "hp": 100,  # Would be filled from actual data
-            "armor": 100,
+            "hp": "",  # unknown unless a real source fills it; never fabricate 100
+            "armor": "",
             "weapons": self.weapon,
             "zone_phase": self.zone_phase,
             "teams": self.teams_alive,
@@ -189,7 +189,8 @@ class CommentaryContext:
             parts.append(f"Clutch situation: {self.clutch_type} ({self.clutch_probability:.0%} win probability)")
         
         # Match context
-        parts.append(f"Zone {self.zone_phase} - {self.teams_alive} teams alive")
+        if self.teams_alive > 0:
+            parts.append(f"Zone {self.zone_phase} - {self.teams_alive} teams alive")
         
         return " | ".join(parts)
 
@@ -308,7 +309,7 @@ class ContextBuilder:
         context.damage = event_data.get("damage", 0)
         context.headshot = event_data.get("headshot", False)
         context.distance = event_data.get("distance", 0.0)
-        context.kill_count = event_data.get("kill_count", 1)
+        context.kill_count = event_data.get("kill_count", 1 if event_type in ("kill", "multi_kill") else 0)
         context.time_span = event_data.get("time_span", 0.0)
         
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -330,8 +331,9 @@ class ContextBuilder:
         # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         
         context.zone_phase = self.match_state.get("zone_phase", event_data.get("zone_phase", 0))
-        context.teams_alive = self.match_state.get("teams_alive", event_data.get("teams_alive", 16))
-        context.players_alive = self.match_state.get("players_alive", context.teams_alive * 4)
+        context.teams_alive = self.match_state.get("teams_alive", event_data.get("teams_alive", 0))
+        # players_alive is NOT teams_alive*4 mid-match; unknown stays 0.
+        context.players_alive = self.match_state.get("players_alive", event_data.get("players_alive", 0))
         context.match_time = self.match_state.get("match_time", 0)
         context.match_name = self.match_state.get("match_name", "")
         context.tournament_name = self.match_state.get("tournament_name", "")
@@ -369,13 +371,13 @@ class ContextBuilder:
         
         if event_type in ["clutch_start", "clutch_win", "clutch_fail"]:
             context.is_clutch = True
-            context.clutch_type = event_data.get("clutch_type", "1v4")
-            context.clutch_probability = event_data.get("probability", 0.1)
-            context.enemies_remaining = event_data.get("enemies_remaining", 4)
+            context.clutch_type = event_data.get("clutch_type", "")
+            context.clutch_probability = event_data.get("probability", 0.0)
+            context.enemies_remaining = event_data.get("enemies_remaining", 0)
         
         if event_type in ["fight_start", "fight_intense", "fight_end"]:
             context.is_fight = True
-            context.fight_intensity = event_data.get("intensity_score", 50)
+            context.fight_intensity = event_data.get("intensity_score", 0)
             context.fight_duration = event_data.get("duration", 0)
             context.fight_total_damage = event_data.get("total_damage", 0)
             context.fight_total_kills = event_data.get("total_kills", 0)
@@ -488,7 +490,7 @@ class ContextBuilder:
             primary_player=player_name,
             primary_team=team_name,
             zone_phase=self.match_state.get("zone_phase", 0),
-            teams_alive=self.match_state.get("teams_alive", 16),
+            teams_alive=self.match_state.get("teams_alive", 0),
         )
     
     def get_stats(self) -> Dict[str, Any]:

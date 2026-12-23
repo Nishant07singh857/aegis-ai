@@ -114,6 +114,8 @@ def is_grenade_weapon(weapon: Any) -> bool:
 
 def is_grenade_utility(utility_type: Any) -> bool:
     token = _normalize_token(utility_type)
+    if any(t in token for t in ("smoke", "molotov", "stun", "flash", "decoy")):
+        return False
     return token in GRENADE_UTILITY_TYPES or "grenade" in token
 
 

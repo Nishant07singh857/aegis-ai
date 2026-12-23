@@ -85,15 +85,25 @@ export function usePlayerStats(apiBase: string = API_BASE): PlayerStat[] {
     const fetchStats = async () => {
       try {
         const liveRes = await fetch(`${apiBase}/api/v1/matches/live`);
-        if (!liveRes.ok) return;
+        if (!liveRes.ok) {
+          if (!cancelled) setPlayers([]);
+          return;
+        }
         const liveBody = (await liveRes.json()) as { data?: { id?: string } };
         const matchId = liveBody.data?.id;
-        if (!matchId) return;
+        if (!matchId) {
+          // No live match: previous match's boards must not stay up.
+          if (!cancelled) setPlayers([]);
+          return;
+        }
 
         const res = await fetch(
           `${apiBase}/api/v1/matches/${encodeURIComponent(matchId)}/player-stats`
         );
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) setPlayers([]);
+          return;
+        }
         const body = (await res.json()) as {
           data?: { players?: PlayerStatsRow[] };
         };

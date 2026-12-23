@@ -30,6 +30,7 @@ data" — no fake countdown is ever presented.
 from __future__ import annotations
 
 import asyncio
+import math
 import copy
 import time
 from datetime import datetime, timezone
@@ -75,12 +76,16 @@ class ZoneService:
         self, callback: Callable[[Dict[str, Any]], Awaitable[None]]
     ) -> None:
         """Register an async ``callback(message)`` invoked on state changes."""
-        self._listeners.append(callback)
+        if callback not in self._listeners:
+            self._listeners.append(callback)
 
     async def _notify(self, state: Dict[str, Any]) -> None:
         message = {"type": WS_MESSAGE_TYPE, "data": state}
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception:
+                logger.warning("zone listener failed", exc_info=True)
 
     # ── reads ────────────────────────────────────────────────────
 
@@ -143,7 +148,8 @@ class ZoneService:
             if (
                 not isinstance(duration, (int, float))
                 or isinstance(duration, bool)
-                or duration <= 0
+                or not math.isfinite(duration)
+                or int(duration) < 1
             ):
                 raise InvalidZoneStateError(
                     f"Phase {i + 1} ({name!r}): 'duration_seconds' must be a "

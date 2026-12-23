@@ -64,6 +64,8 @@ class LocalDiskStorage(StorageBackend):
         self.base_dir = Path(base_dir)
 
     def _path(self, key: str) -> Path:
+        if not key or not str(key).strip():
+            raise ValueError("storage key must be a non-empty relative path")
         # Keys must stay inside the root (no ../ escapes).
         path = (self.base_dir / key).resolve()
         if self.base_dir.resolve() not in path.parents and path != self.base_dir.resolve():
@@ -143,4 +145,10 @@ def get_storage() -> StorageBackend:
     backend = (os.environ.get("STORAGE_BACKEND") or "local").strip().lower()
     if backend == "s3":
         return S3Storage()
-    return LocalDiskStorage()
+    if backend == "local":
+        return LocalDiskStorage()
+    # A typo'd backend must fail loudly, not silently store locally
+    # while the operator believes object storage is in use.
+    raise ValueError(
+        f"unknown STORAGE_BACKEND {backend!r}: expected 'local' or 's3'"
+    )

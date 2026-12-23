@@ -191,14 +191,16 @@ class RegisteredModelProvider(LLMProvider):
     @property
     def supports_translation(self) -> bool:
         # A trained seq2seq/LLM checkpoint can translate; a classifier
-        # checkpoint cannot. Default True -- wrapper authors should
-        # override metadata()["capabilities"] if unsure. Conservative
-        # default: the registry marks capabilities explicitly instead.
-        return bool(
-            self._registered.wrapper.metadata().get("capabilities", {}).get(
-                "translation", True
-            )
-        )
+        # checkpoint cannot. Conservative default False: translation is
+        # claimed only when the wrapper explicitly declares it in
+        # metadata()["capabilities"]["translation"]. Bad/raising
+        # metadata must never break (or inflate) this check.
+        try:
+            meta = self._registered.wrapper.metadata() or {}
+            caps = meta.get("capabilities") or {}
+            return bool(caps.get("translation", False))
+        except Exception:
+            return False
 
 
 class ModelRegistry:
@@ -272,7 +274,7 @@ class ModelRegistry:
             try:
                 unload()
             except Exception as e:
-                log.warning("unload() for '%s' raised: %s", name, e)
+                log.warning("unload() for '%s' raised: %s", name, scrub_db_error_text(e))
         log.info("Self-trained model '%s' unregistered.", name)
 
     def get(self, name: str) -> Optional[RegisteredModel]:

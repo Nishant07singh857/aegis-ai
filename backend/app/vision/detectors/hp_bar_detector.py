@@ -256,12 +256,13 @@ class HPBarDetector(BaseDetector):
                         continue
                     
                     # Filter by size
-                    if bw < 30 or bh < 5:
+                    if bw < max(8, region.shape[1] // 6) or bh < 3:
                         continue
                     
-                    # Calculate HP percentage based on bar width
-                    # Full HP bar is typically ~200px wide
-                    hp_pct = min(100, (bw / 200) * 100)
+                    # HP percentage from bar width relative to the
+                    # scanned region width: absolute 200px
+                    # capped a full bar at ~25% (360p) / ~76% (1080p).
+                    hp_pct = min(100.0, (bw / max(1, region.shape[1])) * 100)
                     hp_current = int(hp_pct)
 
                     # Confidence is DERIVED from evidence on this frame:
@@ -337,9 +338,10 @@ class HPBarDetector(BaseDetector):
                     upper = np.array(upper, dtype=np.uint8)
                     mask = cv2.inRange(hsv, lower, upper)
                     
-                    if np.sum(mask) > 100:
+                    armor_px = int(np.count_nonzero(mask))
+                    if armor_px > max(4, armor_region.shape[0] * armor_region.shape[1] // 100):
                         info.armor_type = armor_type
-                        info.armor_percentage = min(100, (np.sum(mask) / (armor_region.size / 3)) * 200)
+                        info.armor_percentage = min(100.0, armor_px / max(1, armor_region.shape[0] * armor_region.shape[1]) * 100)
                         info.armor_current = int(info.armor_percentage)
                         break
                 except ImportError:
@@ -406,9 +408,10 @@ class HPBarDetector(BaseDetector):
                 mask = cv2.inRange(hsv, lower, upper)
                 
                 # Significant red overlay = knocked
-                if np.sum(mask) > hp_region.size * 0.3:
+                # countNonZero, not byte-sum (255/px tripped at ~0.4% red)
+                if np.count_nonzero(mask) > hp_region.shape[0] * hp_region.shape[1] * 0.3:
                     info.is_knocked = True
-                    info.is_alive = False
+                    info.is_alive = True  # knocked is not dead
             except ImportError:
                 pass
     

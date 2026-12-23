@@ -86,7 +86,8 @@ function fmtTime(iso: string): string {
 
 function HighlightsPageInner() {
   const { token, role } = useAuth();
-  const canOperate = role === "operator" || role === "admin";
+  const canOperate =
+    role === "operator" || role === "admin" || role === "director" || role === "spotter";
 
   const [reel, setReel] = useState<HighlightMoment[] | null>(null);
   const [marks, setMarks] = useState<ReplayMark[]>([]);
@@ -437,7 +438,7 @@ function HighlightsPageInner() {
  *  operator-gates Play and Mark. Viewers are NOT redirected away. */
 export default function HighlightsPage() {
   return (
-    <RequireRole roles={["viewer", "operator", "admin"]}>
+    <RequireRole roles={["viewer", "operator", "admin", "director", "spotter", "observer"]}>
       <HighlightsPageInner />
     </RequireRole>
   );

@@ -315,9 +315,8 @@ class ZoneDetector(BaseDetector):
         
         try:
             import cv2
-            from paddleocr import PaddleOCR
-            
             if not hasattr(self, '_ocr'):
+                from paddleocr import PaddleOCR
                 self._ocr = PaddleOCR(
                     use_angle_cls=False,
                     lang='en',

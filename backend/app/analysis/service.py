@@ -445,7 +445,8 @@ class ZoneService:
             center_y=payload.center_y,
             radius=payload.radius,
             timestamp_ms=payload.timestamp_ms,
-            meta={"source": payload.source, **(payload.extra or {})},
+            # Validated source wins: extra must not spoof provenance.
+            meta={**(payload.extra or {}), "source": payload.source},
         )
         self.db.add(row)
         try:

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import re
 import shutil
@@ -98,9 +99,17 @@ def load_timestamps(path: str) -> List[Tuple[int, float]]:
                 ts = float(row["epoch_ts"])
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"{path} line {lineno}: bad row {row!r}") from exc
+            if not math.isfinite(ts):
+                raise ValueError(f"{path} line {lineno}: non-finite epoch_ts {ts!r}")
             rows.append((idx, ts))
     if not rows:
         raise ValueError(f"{path}: no timestamp rows found")
+    if rows[0][0] != 0:
+        raise ValueError(
+            f"{path}: first frame_idx is {rows[0][0]}, expected 0 "
+            "(recorder output always starts at 0; a shifted index would "
+            "misalign every label)"
+        )
     for (prev_idx, prev_ts), (idx, ts) in zip(rows, rows[1:]):
         if idx != prev_idx + 1:
             raise ValueError(
@@ -137,8 +146,17 @@ def load_events(path: str) -> Tuple[List[Dict[str, Any]], int]:
             if not isinstance(obj, dict):
                 bad += 1
                 continue
+            if isinstance(obj.get("ts"), bool) or (
+                "payload" in obj and obj["payload"] is not None
+                and not isinstance(obj["payload"], dict)
+            ):
+                bad += 1
+                logger.warning("event with bool ts or non-dict payload", path=path, line=lineno)
+                continue
             try:
                 obj["ts"] = float(obj["ts"])
+                if not math.isfinite(obj["ts"]):
+                    raise ValueError("non-finite ts")
             except (KeyError, TypeError, ValueError):
                 bad += 1
                 logger.warning("event without numeric ts", path=path, line=lineno)
@@ -219,6 +237,8 @@ def join_events_to_frames(
     systematically lag/lead the recorded video (e.g. spectator-mode delay
     on the observer phone vs the recording PC's clock).
     """
+    if window_s < 0 or not math.isfinite(window_s):
+        raise ValueError(f"window_s must be finite and >= 0, got {window_s!r}")
     skip_reasons: Dict[str, int] = {}
     labeled: List[LabeledWindow] = []
     zone_seq = 0
@@ -368,6 +388,8 @@ def build_dataset(
         events, timestamps, window_s=window_s, ts_offset=ts_offset
     )
 
+    if version is not None and version < 1:
+        raise ValueError(f"version must be >= 1, got {version!r}")
     ver = version if version is not None else _next_version(out_root)
     dataset_dir = os.path.join(out_root, "datasets", f"v{ver}")
     frames_dir = os.path.join(dataset_dir, "frames")

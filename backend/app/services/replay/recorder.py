@@ -88,6 +88,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -221,7 +222,10 @@ class ISORecorder:
         for sidecar in sorted(self.recordings_dir.glob("iso_*.mp4.json")):
             try:
                 data = json.loads(sidecar.read_text())
-                video = self.recordings_dir / str(data.get("segment_file") or "")
+                # Basename only (Phase 45): a crafted sidecar must not
+                # point adoption/cap-deletion outside recordings_dir.
+                video = self.recordings_dir / Path(
+                    str(data.get("segment_file") or "")).name
                 started = float(data.get("started_at_epoch"))
             except (OSError, ValueError, TypeError):
                 continue
@@ -248,6 +252,9 @@ class ISORecorder:
         return self._running
 
     def register_feed(self, feed_id: str, source_id: Optional[str] = None) -> None:
+        # feed_id becomes part of the segment filename (Phase 45).
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", str(feed_id)):
+            raise ValueError(f"invalid feed_id {feed_id!r}")
         feed = self._feeds.setdefault(feed_id, _FeedState(feed_id=feed_id))
         if source_id:
             feed.source_id = source_id
@@ -527,7 +534,10 @@ class ISORecorder:
     # ── lookups (renderer hand-off) ────────────────────────────
 
     def list_segments(self, feed_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        feeds = [self._feeds[feed_id]] if feed_id and feed_id in self._feeds else list(self._feeds.values())
+        if feed_id:
+            feeds = [self._feeds[feed_id]] if feed_id in self._feeds else []
+        else:
+            feeds = list(self._feeds.values())
         out = []
         for feed in feeds:
             for seg in feed.segments:

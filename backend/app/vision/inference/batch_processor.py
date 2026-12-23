@@ -211,7 +211,7 @@ class BatchOptimizer:
         stats["avg_time_ms"] = stats["total_time_ms"] / stats["total_batches"]
         
         # Calculate throughput (frames/second)
-        throughput = (batch_size / processing_time_ms) * 1000
+        throughput = (batch_size / processing_time_ms) * 1000 if processing_time_ms > 0 else 0.0
         
         if throughput > stats["best_throughput"]:
             stats["best_throughput"] = throughput

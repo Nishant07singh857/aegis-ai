@@ -224,31 +224,26 @@ class DeviceManager:
         return True
     
     def assign_to_usb_hub(self, device_id: str, hub_id: str, port: str) -> bool:
-        """Assign device to a USB hub port"""
-        
+        """Assign device to USB hub (moving it if already on another)."""
         device = self.devices.get(device_id)
         if not device:
             return False
-        
-        # Check hub capacity
-        if hub_id in self.usb_hubs:
-            if len(self.usb_hubs[hub_id]) >= self.max_devices_per_hub:
-                self._log.warning(f"USB hub {hub_id} is full")
-                return False
-        
-        # Add to hub
-        if hub_id not in self.usb_hubs:
-            self.usb_hubs[hub_id] = []
-        
-        self.usb_hubs[hub_id].append(device_id)
+        current = [h for h, ids in self.usb_hubs.items() if device_id in ids]
+        if current == [hub_id]:
+            device.usb_hub_port = f"{hub_id}:{port}"
+            return True
+        if len(self.usb_hubs.get(hub_id, [])) >= self.max_devices_per_hub:
+            self._log.warning(f"USB hub {hub_id} is full")
+            return False
+        for h in current:
+            self.usb_hubs[h].remove(device_id)
+        self.usb_hubs.setdefault(hub_id, []).append(device_id)
         device.usb_hub_port = f"{hub_id}:{port}"
-        
         self._log.info(
             f"Device {device.device_name} assigned to USB hub {hub_id}:{port}"
         )
-        
         return True
-    
+
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # MONITORING
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -318,6 +313,8 @@ class DeviceManager:
         if not device.is_bgmi_running:
             health -= 30
             device.needs_restart = True
+        else:
+            device.needs_restart = False
         
         device.health_score = max(0, health)
         

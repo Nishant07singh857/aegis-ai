@@ -393,10 +393,9 @@ class StorylineBuilder(BaseAgent):
         if not storyline:
             return
         
-        storyline.status = StorylineStatus.RESOLVED
-        storyline.resolved_at = time.time()
-        
-        # Add final beat
+        # Add final beat FIRST: add_story_beat(importance=1.0) sets
+        # status=CLIMAX, which used to overwrite RESOLVED so archived
+        # storylines were never actually resolved (Phase 45).
         self.add_story_beat(
             storyline_id,
             StoryMoment.CHAMPIONSHIP_WIN,
@@ -405,6 +404,8 @@ class StorylineBuilder(BaseAgent):
             importance=1.0,
             emotional_weight=1.0,
         )
+        storyline.status = StorylineStatus.RESOLVED
+        storyline.resolved_at = time.time()
         
         # Archive
         self.storyline_history.append(storyline)

@@ -38,6 +38,7 @@ import { resolveTemplate } from '@/lib/graphics';
 import { OverlayRoot, ConnBadge } from '@/components/overlay-kit';
 
 function clampHold(raw: string | null): number {
+  if (raw === null || raw.trim() === "") return 6;
   const n = Number(raw);
   if (!Number.isFinite(n)) return 6;
   return Math.min(30, Math.max(2, Math.round(n)));

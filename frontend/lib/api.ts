@@ -61,16 +61,14 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     let message = `HTTP ${response.status}`;
-    try {
-      const data: unknown = await response.json();
-      message = extractErrorMessage(data, message);
-    } catch {
-      // Non-JSON error body: fall back to raw text.
+    // Read the body ONCE as text: response.json() consumes it, so a
+    // text() fallback after a failed json() can never succeed.
+    const text = await response.text().catch(() => "");
+    if (text) {
       try {
-        const text = await response.text();
-        if (text) message = text;
+        message = extractErrorMessage(JSON.parse(text) as unknown, text);
       } catch {
-        // Leave the fallback message.
+        message = text;
       }
     }
     throw new ApiError(response.status, message);

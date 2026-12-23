@@ -52,7 +52,7 @@ def _clamp_score(score: Any) -> int:
     """Scores are 0-100 ints; garbage in -> 0, never an exception."""
     try:
         return max(0, min(100, int(score)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -179,7 +179,7 @@ def compile_day_reel(
         )
         total_ms += m.duration_ms
 
-    match_ids = sorted({m.match_id for m in ordered if m.match_id})
+    match_ids = sorted({seg.match_id for seg in segments if seg.match_id})
 
     return DayReel(
         day=day_label,

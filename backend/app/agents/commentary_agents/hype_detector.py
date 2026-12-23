@@ -3,6 +3,11 @@
 AEGIS AI - Hype Detector
 Detects hype-worthy moments in real-time for commentary emphasis.
 Identifies moments that deserve maximum energy from casters.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -179,10 +184,10 @@ class HypeDetector(BaseAgent):
             HypeMoment if hype detected, None otherwise
         """
         
-        # Check cooldown
-        if time.time() - self.history.last_hype_time < self.history.hype_cooldown:
-            # Only allow legendary moments during cooldown
-            pass
+        in_cooldown = (
+            time.time() - self.history.last_hype_time < self.history.hype_cooldown
+            and self.history.last_hype_time > 0
+        )
         
         moment = None
         
@@ -205,6 +210,10 @@ class HypeDetector(BaseAgent):
         elif event_type == "final_moment":
             moment = self._check_final_moment_hype(event_data, match_context)
         
+        if moment and in_cooldown and moment.level not in (
+            HypeLevel.LEGENDARY, HypeLevel.HISTORIC
+        ):
+            return None  # cooldown: only legendary/historic break through
         if moment:
             self._process_hype_moment(moment)
         
@@ -629,7 +638,7 @@ class HypeDetector(BaseAgent):
                 "team": m.team_name,
                 "seconds_ago": round(time.time() - m.timestamp, 1),
             }
-            for m in self.history.moments[-limit:]
+            for m in (self.history.moments[-limit:] if limit > 0 else [])
         ]
     
     def get_peak_moment(self) -> Optional[Dict[str, Any]]:
@@ -717,7 +726,7 @@ class HypeDetector(BaseAgent):
     def _moment_from_fight(self, data: Dict[str, Any]) -> HypeMoment:
         """Build a real HypeMoment from a fight.detected payload."""
         teams = data.get("teams_involved", []) or []
-        intensity = float(data.get("intensity", 50.0) or 50.0)
+        intensity = max(0.0, min(100.0, float(data.get("intensity", 50.0) if data.get("intensity") is not None else 50.0)))
         fight_type = str(data.get("fight_type", "mid_range"))
         level = self._level_for_intensity(intensity)
 

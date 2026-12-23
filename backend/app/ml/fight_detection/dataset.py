@@ -217,6 +217,10 @@ class FightDataset(Dataset):
         """
         
         ann = self.annotations[idx]
+        # Work on copies: augmentation used to overwrite ann.boxes/labels,
+        # permanently corrupting the annotation for every later epoch.
+        boxes = list(ann.boxes)
+        labels = list(ann.labels)
         
         # Load image
         image = self._load_image(ann.image_path)
@@ -229,8 +233,8 @@ class FightDataset(Dataset):
         # Apply augmentations if training
         if self.split == "train" and self.config.use_augmentation:
             from .augmentations import FightAugmentations
-            image, ann.boxes, ann.labels = FightAugmentations.apply(
-                image, ann.boxes, ann.labels
+            image, boxes, labels = FightAugmentations.apply(
+                image, boxes, labels
             )
         
         # Normalize
@@ -241,8 +245,8 @@ class FightDataset(Dataset):
         image_tensor = torch.from_numpy(image).permute(2, 0, 1).float()
         
         # Prepare targets
-        boxes_tensor = torch.tensor(ann.boxes, dtype=torch.float32) if ann.boxes else torch.zeros((0, 4))
-        labels_tensor = torch.tensor(ann.labels, dtype=torch.long) if ann.labels else torch.zeros(0, dtype=torch.long)
+        boxes_tensor = torch.tensor(boxes, dtype=torch.float32) if boxes else torch.zeros((0, 4))
+        labels_tensor = torch.tensor(labels, dtype=torch.long) if labels else torch.zeros(0, dtype=torch.long)
         
         sample = {
             "image": image_tensor,

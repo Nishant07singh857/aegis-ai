@@ -351,8 +351,14 @@ class DisputeResolver(BaseAgent):
         
         case.appeal_count += 1
         case.status = DisputeStatus.APPEALED
-        
-        # Re-add to active cases
+
+        # Move (not copy) back to active: leaving the case in history
+        # double-counted total_cases, allowed repeat appeals without
+        # re-resolution, and duplicated it on the next resolve (Phase 45).
+        self.case_history = deque(
+            (c for c in self.case_history if c.case_id != case_id),
+            maxlen=self.case_history.maxlen,
+        )
         self.active_cases[case_id] = case
         
         self._log.info(f"Case appealed: {case.title} (appeal #{case.appeal_count})")

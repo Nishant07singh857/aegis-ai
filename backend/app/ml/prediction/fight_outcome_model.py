@@ -274,6 +274,9 @@ class FightOutcomeModel:
             import joblib
             
             data = joblib.load(path)
+            if not isinstance(data, dict) or data.get("model") is None:
+                self._log.error("Model file has no 'model' entry; not loaded")
+                return False
             self.model = data.get("model")
             self.scaler = data.get("scaler")
             self.feature_names = data.get("feature_names", [])
@@ -323,16 +326,17 @@ class FightOutcomeModel:
         # Convert features to array
         X = features.to_array().reshape(1, -1)
         
-        # Scale if scaler available
-        if self.scaler:
-            X = self.scaler.transform(X)
         
         # Predict
         if self.model is not None:
             model_name = "fight_outcome_model_loaded_external"
             try:
+                if self.scaler:
+                    X = self.scaler.transform(X)
                 # Get probabilities
-                probs = self.model.predict_proba(X)[0]
+                probs = [float(v) for v in self.model.predict_proba(X)[0]]
+                if not probs or any(not (0.0 <= v <= 1.0) for v in probs):
+                    raise ValueError(f"model returned invalid probabilities: {probs!r}")
 
                 # Map to outcomes (simplified)
                 team_a_win = probs[0] if len(probs) > 0 else 0.5
@@ -486,6 +490,12 @@ class FightOutcomeModel:
             factors.append({
                 "factor": "High Ground",
                 "advantage": "Team A",
+                "impact": 10.0,
+            })
+        if features.team_b_has_high_ground and not features.team_a_has_high_ground:
+            factors.append({
+                "factor": "High Ground",
+                "advantage": "Team B",
                 "impact": 10.0,
             })
         

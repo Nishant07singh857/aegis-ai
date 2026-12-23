@@ -206,6 +206,11 @@ class DecisionJournal(JournalSchedulingMixin):
                 "ts_epoch": ts_dt.timestamp(),
                 "entry": copy.deepcopy(entry),
             }
+            if len(self._ring) == self._ring.maxlen and self._ring:
+                evicted = self._ring[0]
+                evicted_sid = (evicted.get("entry") or {}).get("suggestion_id")
+                if evicted_sid and self._suggestion_index.get(str(evicted_sid)) == evicted.get("decision_id"):
+                    del self._suggestion_index[str(evicted_sid)]
             self._ring.append(record)
             sid = entry.get("suggestion_id")
             if sid:
@@ -489,7 +494,7 @@ class DecisionJournal(JournalSchedulingMixin):
 
     def start(self) -> None:
         """Start the periodic reconciler (idempotent; needs a loop)."""
-        if self._running:
+        if self._running and self._task is not None and not self._task.done():
             return
         self._running = True
         try:

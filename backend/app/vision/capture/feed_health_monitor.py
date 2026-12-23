@@ -46,6 +46,7 @@ class FeedHealth:
     avg_latency_ms: float = 0.0
     max_latency_ms: float = 0.0
     latency_spikes: int = 0
+    latency_samples: int = 0
     
     # Quality
     resolution_match: bool = True
@@ -170,7 +171,8 @@ class FeedHealthMonitor:
             health = self.feeds[source_id]
             
             # Update average
-            n = max(1, health.total_frame_drops + 1)
+            health.latency_samples += 1  # mean over latency samples, not frame drops
+            n = health.latency_samples
             health.avg_latency_ms = (
                 health.avg_latency_ms * (n - 1) + latency_ms
             ) / n
@@ -349,7 +351,7 @@ class FeedHealthMonitor:
     
     def get_recent_alerts(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent health alerts"""
-        return list(self.alerts)[-limit:]
+        return list(self.alerts)[-limit:] if limit > 0 else []
     
     def get_stats(self) -> Dict[str, Any]:
         """Get feed health monitor statistics"""

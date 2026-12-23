@@ -259,7 +259,7 @@ class CaptureConfig:
     ) -> Optional[Tuple[int, int, int, int]]:
         """ROI override converted to pixel coordinates for a given frame size."""
         roi = self.get_roi(detector_name)
-        if roi is None:
+        if roi is None or frame_width <= 0 or frame_height <= 0:
             return None
         x, y, w, h = roi
         px = int(x * frame_width)
@@ -354,8 +354,9 @@ def _load_from_os_environ() -> CaptureConfig:
             0.5, _get_float("AEGIS_MONITOR_NO_SIGNAL_AFTER_S", 6.0)
         ),
         monitor_vote_window=max(1, _get_int("AEGIS_MONITOR_VOTE_WINDOW", 3)),
-        monitor_vote_threshold=max(
-            1, _get_int("AEGIS_MONITOR_VOTE_THRESHOLD", 2)
+        monitor_vote_threshold=min(
+            max(1, _get_int("AEGIS_MONITOR_VOTE_THRESHOLD", 2)),
+            max(1, _get_int("AEGIS_MONITOR_VOTE_WINDOW", 3)),
         ),
         monitor_dedup_ttl_s=max(
             1.0, _get_float("AEGIS_MONITOR_DEDUP_TTL_S", 30.0)

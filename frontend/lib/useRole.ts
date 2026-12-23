@@ -95,6 +95,13 @@ export interface JwtScopeClaims {
   username: string | null;
 }
 
+/** True only when the JWT carries a numeric exp already in the past. */
+export function isTokenExpired(token: string): boolean {
+  const payload = decodeJwtPayload(token);
+  const exp = payload?.exp;
+  return typeof exp === "number" && Number.isFinite(exp) && exp * 1000 <= Date.now();
+}
+
 export function decodeJwtClaims(token: string): JwtScopeClaims {
   const payload = decodeJwtPayload(token);
   const str = (v: unknown): string | null =>

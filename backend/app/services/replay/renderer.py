@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -304,6 +305,8 @@ class HighlightRenderer:
         name = record.files.get(kind)
         if not name:
             return None
+        if Path(name).name != name:
+            return None  # registry entry escaping highlights_dir
         path = self.highlights_dir / name
         return path if path.exists() else None
 
@@ -326,6 +329,9 @@ class HighlightRenderer:
         convention); see the module docstring for timeline mapping.
         ``pre_roll``/``post_roll`` widen the cut for broadcast context.
         """
+        # moment_id becomes output filenames (Phase 45).
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", str(moment_id)):
+            raise ValueError(f"invalid moment_id {moment_id!r}")
         record = RenderRecord(
             moment_id=moment_id, match_id=match_id, status="pending",
             window_start=window_start, window_end=window_end,

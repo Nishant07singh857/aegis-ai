@@ -87,7 +87,8 @@ def _as_int(value: Any) -> Optional[int]:
     try:
         if value is None or isinstance(value, bool):
             return None
-        return int(value)
+        parsed = int(value)
+        return parsed if parsed >= 0 else None
     except (TypeError, ValueError):
         return None
 
@@ -267,12 +268,19 @@ class PhaseTracker:
                 f"late game: zone phase {self._zone_phase} / alive {self._alive}",
                 drop_phase=drop.phase.value,
             )
-        if elapsed is not None and elapsed < LOOT_MAX_ELAPSED_S:
+        if elapsed is None:
+            # Landed but no clock read: loot/early/mid cannot be told
+            # apart — unknown, never a guessed mid_game (Phase 45).
+            return self._result(
+                PHASE_UNKNOWN, "landed but match elapsed unknown",
+                drop_phase=drop.phase.value,
+            )
+        if elapsed < LOOT_MAX_ELAPSED_S:
             return self._result(
                 PHASE_LOOT, "landed, early loot window (<360s elapsed)",
                 drop_phase=drop.phase.value,
             )
-        if elapsed is not None and elapsed < EARLY_MAX_ELAPSED_S:
+        if elapsed < EARLY_MAX_ELAPSED_S:
             return self._result(
                 PHASE_EARLY, "landed, early rotations (360-900s elapsed)",
                 drop_phase=drop.phase.value,

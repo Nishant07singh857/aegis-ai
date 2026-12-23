@@ -75,8 +75,8 @@ export function BulkObservers({
       setError("Select a tournament first.");
       return;
     }
-    if (!Number.isFinite(n) || n < 1 || n > 64) {
-      setError("Count must be between 1 and 64.");
+    if (!Number.isFinite(n) || n < 1 || n > 16) {
+      setError("Count must be between 1 and 16 (one per observer slot).");
       return;
     }
     setBusy(true);
@@ -136,6 +136,9 @@ export function BulkObservers({
             #credential-sheet .no-print { display: none !important; }
           }
         `}</style>
+        {error && (
+          <p className="mb-3 text-sm text-[#ff99ab]" role="alert">{error}</p>
+        )}
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <p className="mr-auto text-sm text-amber-300">
             ⚠️ Passwords are shown only once — print or copy them now.
@@ -232,7 +235,7 @@ export function BulkObservers({
             value={count}
             onChange={setCount}
             min={1}
-            max={64}
+            max={16}
             step={1}
           />
         </Field>

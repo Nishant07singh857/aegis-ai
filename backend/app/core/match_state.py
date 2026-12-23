@@ -123,14 +123,16 @@ class MatchState:
         **extra: Any,
     ) -> Dict[str, Any]:
         """Record a kill in the capped kill-feed buffer."""
+        # extra first: caller-supplied keys must never override the
+        # canonical identity fields of the recorded event.
         event = {
+            **extra,
             "event_id": str(uuid.uuid4()),
             "killer_id": killer_id,
             "victim_id": victim_id,
             "weapon": weapon,
             "headshot": headshot,
             "timestamp": time.time(),
-            **extra,
         }
         self.recent_kills.append(event)
         self.total_kills += 1
@@ -281,8 +283,14 @@ class MatchStateMachine:
             self.transition_to(MatchPhase.FINAL_CIRCLE)
 
     def _check_match_end(self) -> None:
-        """Promote LIVE -> FINISHED when a single team remains."""
-        if self.state.phase == MatchPhase.LIVE and self.state.teams_alive == 1:
+        """Promote LIVE/FINAL_CIRCLE -> FINISHED when a single team remains.
+
+        FINAL_CIRCLE must be included: check_auto_transitions promotes
+        to FINAL_CIRCLE first, so a LIVE-only check would leave a
+        one-team final circle stuck unfinished forever.
+        """
+        if self.state.phase in (MatchPhase.LIVE, MatchPhase.FINAL_CIRCLE) \
+                and self.state.teams_alive == 1:
             self.transition_to(MatchPhase.FINISHED)
 
     def check_auto_transitions(self) -> None:

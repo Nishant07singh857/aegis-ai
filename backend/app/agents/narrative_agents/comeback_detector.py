@@ -204,7 +204,10 @@ class ComebackDetector(BaseAgent):
     ) -> Optional[ComebackStory]:
         """Detect clutch comeback"""
         
-        enemies = data.get("enemy_count", 4)
+        # Missing data must not fabricate a 1v4 / 10% clutch (Phase 45).
+        if data.get("enemy_count") is None:
+            return None
+        enemies = data.get("enemy_count")
         probability = data.get("win_probability", 0.1)
         
         if enemies < 2:
@@ -263,8 +266,11 @@ class ComebackDetector(BaseAgent):
     ) -> Optional[ComebackStory]:
         """Detect placement comeback across matches"""
         
-        previous_placement = data.get("previous_placement", 16)
-        current_placement = data.get("current_placement", 1)
+        # Missing placements must not fabricate a #16 -> #1 comeback.
+        if data.get("previous_placement") is None or data.get("current_placement") is None:
+            return None
+        previous_placement = data.get("previous_placement")
+        current_placement = data.get("current_placement")
         
         improvement = previous_placement - current_placement
         

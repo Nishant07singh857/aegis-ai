@@ -4,6 +4,10 @@ AEGIS AI - Broadcast Module
 Complete OBS integration layer for live esports production.
 Scene management, source control, transitions, audio mixing,
 replay system, and recording management.
+
+DORMANT (Phase 45 audit): zero production callers outside this package
+and its tests — the live director path does not import these managers.
+obs_client.OBSClient is the canonical OBS client if/when wired.
 """
 
 from .obs_client import OBSClient, OBSConfig, ConnectionState

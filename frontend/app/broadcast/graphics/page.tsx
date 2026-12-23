@@ -454,7 +454,7 @@ function GalleryInner() {
 
 export default function GraphicsGalleryPage() {
   return (
-    <RequireRole roles={['operator', 'admin']}>
+    <RequireRole roles={['operator', 'admin', 'director', 'spotter']}>
       <GalleryInner />
     </RequireRole>
   );

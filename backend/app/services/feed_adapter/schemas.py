@@ -157,10 +157,12 @@ class NormalizedEvent(BaseModel):
     def to_bus_payload(self) -> Dict[str, Any]:
         """Canonical bus payload (matches the simulator's kill_event shape)."""
         data: Dict[str, Any] = {
+            **self.payload,
+            # Identity fields win over payload keys: a payload must
+            # not spoof the event id / timestamp / match it rides on.
             "id": self.event_id,
             "timestamp": self.ts,
             "match_id": self.match_id,
-            **self.payload,
         }
         if self.event_type in (FeedEventType.KILL, FeedEventType.KNOCK):
             data.update(

@@ -112,7 +112,7 @@ def classify_write(event: Dict[str, Any]) -> str:
 
 def _candidate_for(entry: Dict[str, Any], team_id: Optional[str]) -> Dict[str, Any]:
     for cand in entry.get("candidates") or []:
-        if cand.get("team_id") == team_id:
+        if isinstance(cand, dict) and cand.get("team_id") == team_id:
             return cand
     return {}
 
@@ -168,10 +168,16 @@ def shadow_would_switch(entry: Dict[str, Any]) -> Dict[str, Any]:
     """
     required, rule = full_auto_margin_required(entry)
     margin_actual = entry.get("margin_actual")
+    try:
+        margin_value = float(margin_actual) if margin_actual is not None else None
+    except (TypeError, ValueError):
+        margin_value = None
+    if margin_value is not None and not math.isfinite(margin_value):
+        margin_value = None
     would = (
-        margin_actual is not None
+        margin_value is not None
         and required != math.inf
-        and float(margin_actual) >= required
+        and margin_value >= required
     )
     return {
         "would_switch": bool(would),
@@ -301,8 +307,12 @@ class ShadowReconciler:
             verdict = shadow_would_switch(entry)
             if not verdict["would_switch"]:
                 continue
+            # The journal passes ALL observed writes; only a HUMAN
+            # write counts as following (a system_publish is the AI
+            # itself, not the human acting).
             followed = any(
                 ts < float(w.get("ts_epoch") or 0.0) <= ts + AI_WANTED_WINDOW_S
+                and classify_write(w.get("event") or {}) == "human"
                 for w in human_writes
             )
             if followed:

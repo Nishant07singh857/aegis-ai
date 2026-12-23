@@ -576,7 +576,7 @@ class LiveStatsService:
                 )
                 if k
             ]
-            if dedupe_keys and dedupe_keys[0] in acc.seen_event_ids:
+            if any(k in acc.seen_event_ids for k in dedupe_keys):
                 self.stats.deduped += 1
                 return
             for key in dedupe_keys:
@@ -828,13 +828,15 @@ class LiveStatsService:
 
     async def _flush(self, acc: MatchAccum, *, final: bool) -> None:
         rows = self.player_stat_rows(acc.match_id)
+        outcome = None
         if rows:
             outcome = await self._flusher(acc.match_id, rows)
             self.stats.flushes += 1
-            acc.events_since_flush = 0
+            if outcome != FLUSH_FAILED:
+                acc.events_since_flush = 0
             if outcome == FLUSH_SKIPPED_FINALISED:
                 acc.sealed = True
-        if final:
+        if final and outcome != FLUSH_FAILED:
             acc.sealed = True
 
     # ── snapshots / reads ────────────────────────────────────────
@@ -936,7 +938,7 @@ class LiveStatsService:
         """
         resolved = match_id or self._current_match_id
         acc = self._matches.get(resolved) if resolved else None
-        if acc is None:
+        if acc is None and match_id is None:
             # Fall back to the most recently touched match with data.
             for candidate in reversed(list(self._matches.values())):
                 if candidate.players or candidate.known_teams():

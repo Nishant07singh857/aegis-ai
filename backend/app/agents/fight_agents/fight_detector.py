@@ -535,16 +535,55 @@ class FightDetector(BaseAgent):
         # Clean old signals
         self._cleanup_old_signals()
         
+        # Active fight first: signals for a promoted fight must update
+        # it (activity/stats) even during the post-promotion cooldown.
+        # Previously cooldown + potential-only lookup dropped every
+        # such signal, so active fights went stale and resolved by
+        # inactivity while still being fought.
+        # Prefer the fight containing BOTH sides, then the source's
+        # fight, then the target's: with two active fights sharing a
+        # team, first-match on either side credited kills to the
+        # wrong fight (Phase 45 QA).
+        _actives = list(self.detection_state.active_fights.values())
+        _ranked = (
+            [f for f in _actives
+             if signal.source_team_id in f.teams_involved
+             and signal.target_team_id
+             and signal.target_team_id in f.teams_involved]
+            + [f for f in _actives
+               if signal.source_team_id in f.teams_involved]
+            + [f for f in _actives
+               if signal.target_team_id
+               and signal.target_team_id in f.teams_involved]
+        )
+        active = _ranked[0] if _ranked else None
+        if active is not None:
+            active.last_activity_at = time.time()
+            active.teams_involved.add(signal.source_team_id)
+            if signal.target_team_id:
+                active.teams_involved.add(signal.target_team_id)
+            if signal.signal_type == FightSignal.KILL_FEED:
+                if signal.value >= 100: active.total_kills += 1
+                else: active.total_knocks += 1
+            elif signal.signal_type == FightSignal.KNOCK:
+                active.total_knocks += max(1, int(signal.value))
+            elif signal.signal_type == FightSignal.HP_DROP:
+                active.total_damage += signal.damage
+            elif signal.signal_type == FightSignal.UTILITY:
+                active.total_utility += 1
+            self._recompute_fight_clutch(active, publish_update=True)
+            return None  # not a NEW fight
+
         # Check cooldown
         if self._is_in_cooldown(signal.source_team_id):
             return None
-        
+
         # Find or create potential fight
         fight_id = self._find_related_fight(signal)
-        
+
         if not fight_id:
             fight_id = self._create_potential_fight(signal)
-        
+
         # Update potential fight
         fight = self.detection_state.potential_fights.get(fight_id)
         if fight:
@@ -723,7 +762,7 @@ class FightDetector(BaseAgent):
         the signal is still real proximity evidence for ``team_id``.
         """
         
-        if distance > self.thresholds["proximity_max_distance"]:
+        if distance < 0 or distance != distance or distance > self.thresholds["proximity_max_distance"]:
             return None
         
         # Closer = stronger signal
@@ -1122,7 +1161,7 @@ class FightDetector(BaseAgent):
             total_knocks=potential.knocks + potential.downs,
             total_utility=potential.utility_used,
             current_intensity=self._calculate_initial_intensity(potential),
-            peak_intensity=0.0,
+            peak_intensity=self._calculate_initial_intensity(potential),
         )
         
         # Set primary attacker/defender. The order is alphabetical,
@@ -1363,7 +1402,9 @@ class FightDetector(BaseAgent):
             should_resolve = True
         elif fight.get_inactivity_time() > self.thresholds["resolution_inactivity"] * 2:
             should_resolve = True
-        elif fight.total_kills >= len(fight.players_involved) * 0.5:
+        elif fight.players_involved and fight.total_kills >= len(fight.players_involved) * 0.5:
+            # Guard: players_involved is usually empty, and 0 >= 0
+            # resolved every fresh fight on the first cleanup tick.
             should_resolve = True
         
         return should_resolve

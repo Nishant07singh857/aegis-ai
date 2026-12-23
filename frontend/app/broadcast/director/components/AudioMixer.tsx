@@ -44,11 +44,21 @@ export function AudioMixer({ token }: { token: string | null }) {
   const [testStyle, setTestStyle] = useState<string>("excited");
   const [testResult, setTestResult] = useState<string | null>(null);
   const postTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLevels = useRef<{
+    commentary_volume?: number;
+    game_volume?: number;
+    master_mute?: boolean;
+  }>({});
 
   const refresh = useCallback(async () => {
     try {
       const s = await getAudioStatus(token);
-      setStatus(s);
+      // A poll landing mid-drag must not revert unsent slider values.
+      setStatus(
+        Object.keys(pendingLevels.current).length > 0
+          ? { ...s, mixer: { ...s.mixer, ...pendingLevels.current } }
+          : s
+      );
       setError(null);
     } catch (e) {
       setError(actionErrorMessage(e));
@@ -66,11 +76,24 @@ export function AudioMixer({ token }: { token: string | null }) {
   /** Debounced mixer write so slider drags don't hammer the API. */
   const pushLevels = useCallback(
     (levels: { commentary_volume?: number; game_volume?: number; master_mute?: boolean }) => {
+      // Merge into the pending write: clearing the timer and sending
+      // only the latest partial dropped earlier field changes made
+      // inside the debounce window (e.g. volume then mute).
+      pendingLevels.current = { ...pendingLevels.current, ...levels };
       if (postTimer.current) clearTimeout(postTimer.current);
       postTimer.current = setTimeout(async () => {
+        const toSend = pendingLevels.current;
+        pendingLevels.current = {};
         try {
-          const next = await postMixerLevels(token, levels);
-          setStatus((s) => (s ? { ...s, mixer: next } : s));
+          const next = await postMixerLevels(token, toSend);
+          setStatus((s) =>
+            s
+              ? {
+                  ...s,
+                  mixer: { ...next, ...pendingLevels.current },
+                }
+              : s
+          );
         } catch (e) {
           setError(actionErrorMessage(e));
         }

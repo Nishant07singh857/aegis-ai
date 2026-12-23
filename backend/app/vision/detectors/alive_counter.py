@@ -167,9 +167,8 @@ class AliveCounter(BaseDetector):
             _, thresh = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)
             
             # Use OCR to read number
-            from paddleocr import PaddleOCR
-            
             if not hasattr(self, '_ocr'):
+                from paddleocr import PaddleOCR
                 self._ocr = PaddleOCR(
                     use_angle_cls=False,
                     lang='en',
@@ -191,9 +190,11 @@ class AliveCounter(BaseDetector):
                 
                 if numbers:
                     # First number is usually players alive
-                    players = numbers[0] if numbers else 64
+                    players = numbers[0]
                     # Second number might be teams
-                    teams = numbers[1] if len(numbers) > 1 else max(1, players // 4)
+                    teams = numbers[1] if len(numbers) > 1 else 0  # 0=unknown, never invent players//4
+                    if not (0 < players <= 100) or teams > 16 or (teams and teams > players):
+                        return None
                     
                     return AliveCountInfo(
                         players_remaining=players,

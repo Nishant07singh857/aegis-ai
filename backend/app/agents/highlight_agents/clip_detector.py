@@ -3,6 +3,11 @@
 AEGIS AI - Clip Detector
 Automatically detects highlight-worthy moments for clipping.
 Identifies squad wipes, clutch plays, multi-kills, and funny moments.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import math
@@ -1070,6 +1075,17 @@ class ClipDetector(BaseAgent):
     
     def _process_clip(self, clip: HighlightClip) -> None:
         """Process a detected clip"""
+        # Scores are documented 0-100; creators can exceed it
+        # (10-kill multi = 150). Clamp at the single choke point.
+        clip.excitement_score = max(0.0, min(100.0, clip.excitement_score))
+        clip.viral_potential = max(0.0, min(100.0, clip.viral_potential))
+        clip.replay_value = max(0.0, min(100.0, clip.replay_value))
+        clip.quality = self._determine_quality(clip.excitement_score) if clip.category.value != "funny_moment" else clip.quality
+        # clip_ids are second-granularity; two clips in one second
+        # overwrote each other in self.clips.
+        if clip.clip_id in self.clips:
+            import uuid as _uuid
+            clip.clip_id = f"{clip.clip_id}_{_uuid.uuid4().hex[:8]}"
         
         # Calculate platform suitability
         clip.platform_suitability = self._calculate_platform_suitability(clip)
@@ -1134,8 +1150,8 @@ class ClipDetector(BaseAgent):
             self.clips.values(),
             key=lambda c: c.excitement_score,
             reverse=True,
-        )[:limit]
-        
+        )[:limit] if limit > 0 else []
+
         return [
             {
                 "clip_id": c.clip_id,
@@ -1209,6 +1225,7 @@ class ClipDetector(BaseAgent):
         self.clip_history.clear()
         self.recent_kills.clear()
         self.recent_damage.clear()
+        self._sniper_kill_times.clear()
         self._log.info("Clip detector reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

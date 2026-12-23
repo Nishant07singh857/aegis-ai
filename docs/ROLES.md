@@ -20,7 +20,7 @@ can, an operator everything a director/spotter can, and so on down.
 | observer | Viewer reads, team-scoped: sees ONLY their assigned team's data on team-data endpoints (teams, players, analysis) |
 | spotter  | Broadcast-control seat: kill/zone logging via `/spotter` (subset of operator privileges) |
 | director | Broadcast-control seat: director console, scene/overlay control (subset of operator privileges) |
-| operator | Everything viewer can, plus: director console (`POST /director/*`), stream start/stop |
+| operator | Everything viewer can, plus: director console (`POST /director/*`); the old API stream start/stop is deprecated (410 — shell streamer, `docs/STREAMING.md`) |
 | admin    | Everything operator can, plus: admin-only routes (teams write, `require_admin` endpoints) |
 
 ## Dependencies (`backend/app/api/deps.py`)
@@ -63,7 +63,7 @@ carries `role: "admin"`.
 Apply the migration before first boot with roles:
 
 ```bash
-cd backend && alembic upgrade head
+cd backend && poetry run alembic upgrade head
 ```
 
 ## Changing roles later

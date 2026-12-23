@@ -78,7 +78,12 @@ export function useWinProbability(
           : {};
         const liveRes = await fetch(`${base}/api/v1/matches/live`, { headers });
         if (!liveRes.ok) {
-          if (!cancelled) setPredictions(null);
+          if (!cancelled) {
+            setPredictions(null);
+            setUpdatedAt(null);
+            setTeamsAlive(null);
+            setZonePhase(null);
+          }
           return;
         }
         const liveBody = (await liveRes.json()) as LiveMatchBody;
@@ -86,6 +91,7 @@ export function useWinProbability(
         if (!matchId) {
           if (!cancelled) {
             setPredictions(null);
+            setUpdatedAt(null);
             setTeamsAlive(null);
             setZonePhase(null);
           }
@@ -97,7 +103,12 @@ export function useWinProbability(
         );
         if (!res.ok) {
           // 401/403/404 or feed down — cards stay in the honest "—" state.
-          if (!cancelled) setPredictions(null);
+          if (!cancelled) {
+            setPredictions(null);
+            setUpdatedAt(null);
+            setTeamsAlive(null);
+            setZonePhase(null);
+          }
           return;
         }
         const body = (await res.json()) as WinProbabilityResponse;
@@ -109,7 +120,12 @@ export function useWinProbability(
         }
       } catch {
         /* feed unreachable — cards stay in their honest "—" state */
-        if (!cancelled) setPredictions(null);
+        if (!cancelled) {
+          setPredictions(null);
+          setUpdatedAt(null);
+          setTeamsAlive(null);
+          setZonePhase(null);
+        }
       }
     };
 

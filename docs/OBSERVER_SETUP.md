@@ -55,8 +55,9 @@ phone**. Plan bandwidth like it is the bottleneck, because it is:
   away — do not "keep them as spares".
 - If you can install it, **prefer the `scrcpy` backend** over `adb_poll`
   for 16 devices: H.264 at ~1–2 Mbps per phone vs ~20–160 Mbps of PNGs.
-  Set `capture_backend="scrcpy"` on the manager (or ask the operator who
-  configured the server). See §4 for scrcpy flags.
+  Set `AEGIS_CAPTURE_BACKEND=scrcpy` in the backend environment
+  (default `adb_poll`; see `backend/app/vision/capture/config.py`).
+  See §4 for scrcpy flags.
 
 ---
 
@@ -203,15 +204,18 @@ serials only, and an emulator is just another serial.
 ## 8. Software quick reference (AEGIS side)
 
 ```bash
-# After phones are connected and authorized:
-curl -X POST localhost:8000/api/v1/video/discover      # map serials -> slots
-curl -X POST localhost:8000/api/v1/video/capture/start  # start 16 feeds
-curl        localhost:8000/api/v1/video/status          # director wall data
+# After phones are connected and authorized. ALL of these need auth
+# (see below) — set TOKEN from POST /api/v1/auth/token first:
+export TOKEN='<jwt>'
+curl -X POST localhost:8000/api/v1/video/discover -H "Authorization: Bearer $TOKEN"
+curl -X POST localhost:8000/api/v1/video/capture/start -H "Authorization: Bearer $TOKEN"
+curl        localhost:8000/api/v1/video/status -H "Authorization: Bearer $TOKEN"
 # Director picks the program feed:
 curl -X POST localhost:8000/api/v1/video/on-air \
+     -H "Authorization: Bearer $TOKEN" \
      -H 'Content-Type: application/json' -d '{"slot_number": 3}'
 # Thumbnail for slot 5 (JPEG; 404 = honest no-feed):
-curl localhost:8000/api/v1/video/thumbnail/5 -o s5.jpg
+curl localhost:8000/api/v1/video/thumbnail/5 -H "Authorization: Bearer $TOKEN" -o s5.jpg
 ```
 
 Auth: status/thumbnail need any logged-in user; on-air/discover/start/stop

@@ -99,7 +99,7 @@ class ReplayController:
 
     def record_frame(self, feed_id: str, timestamp: Optional[float] = None) -> None:
         """Record a frame timestamp into the replay buffer"""
-        ts = timestamp or time.time()
+        ts = timestamp if timestamp is not None else time.time()
         if feed_id not in self._replay_buffers:
             self._replay_buffers[feed_id] = []
 
@@ -149,6 +149,9 @@ class ReplayController:
         
         clip_id = f"replay_{int(time.time()*1000)}"
 
+        duration_seconds = max(0.0, duration_seconds)
+        # slow_motion<=0 would divide-by-zero in playback timing.
+        slow_motion = slow_motion if slow_motion and slow_motion > 0 else 1.0
         clip = ReplayClip(
             clip_id=clip_id,
             start_timestamp=time.time() - duration_seconds,
@@ -205,6 +208,9 @@ class ReplayController:
             self.state = ReplayState.IDLE
             self._log.info("Replay complete", clip_id=clip.clip_id)
 
+        except asyncio.CancelledError:
+            self.state = ReplayState.IDLE
+            raise
         except Exception as e:
             self._log.error(f"OBS replay error: {scrub_db_error_text(e)}")
             self.state = ReplayState.IDLE

@@ -17,7 +17,8 @@ import type { StandingsProps } from '../registry';
 import { staggerDelay } from './_anim';
 import { StatusBadge } from './_player-board';
 
-const GRID = 'grid-cols-[1.4rem_2rem_1fr_2.6rem_2.6rem_2.6rem]';
+const GRID = 'grid-cols-[2rem_1fr_2.6rem_2.6rem_2.6rem]';
+const GRID_MOVEMENT = 'grid-cols-[1.4rem_2rem_1fr_2.6rem_2.6rem_2.6rem]';
 
 function MovementArrow({ dir }: { dir: 'up' | 'down' | 'same' | undefined }) {
   if (dir === undefined) return null;
@@ -63,7 +64,7 @@ export default function StandingsTable({
             <StatusBadge status={status} />
           </div>
           <div
-            className={`mb-1 grid ${GRID} items-center gap-1 font-mono text-[10px] tracking-[0.2em] text-white/45`}
+            className={`mb-1 grid ${showMovement ? GRID_MOVEMENT : GRID} items-center gap-1 font-mono text-[10px] tracking-[0.2em] text-white/45`}
           >
             {showMovement && <span />}
             <span>#</span>
@@ -78,7 +79,7 @@ export default function StandingsTable({
               return (
                 <div
                   key={team.id}
-                  className={`gfx-anim-slide-in-left grid ${GRID} items-center gap-1 rounded px-1 py-1 ${
+                  className={`gfx-anim-slide-in-left grid ${showMovement ? GRID_MOVEMENT : GRID} items-center gap-1 rounded px-1 py-1 ${
                     eliminated ? 'opacity-40' : ''
                   } ${i === 0 ? 'bg-white/10' : ''}`}
                   style={{ animationDelay: staggerDelay(i) }}

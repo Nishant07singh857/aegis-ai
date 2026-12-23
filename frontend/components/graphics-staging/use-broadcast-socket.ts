@@ -48,11 +48,16 @@ export function useBroadcastSocket(types: string[]): {
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const socket = useRef<WebSocket | null>(null);
+  const connectRef = useRef<() => void>(() => {});
 
   const reconnect = useCallback(() => {
     attempt.current = 0;
     if (retryTimer.current) clearTimeout(retryTimer.current);
-    socket.current?.close();
+    retryTimer.current = null;
+    // Connect directly: closing an already-closed socket (offline after
+    // backoff exhaustion, or while a retry timer was pending) fires no
+    // onclose, so close()-only reconnect could never revive the socket.
+    connectRef.current();
   }, []);
 
   useEffect(() => {
@@ -99,7 +104,7 @@ export function useBroadcastSocket(types: string[]): {
         setStatus('live');
         pingTimer.current = setInterval(() => {
           try {
-            ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+            ws.send('ping');
           } catch {
             /* socket died; onclose will handle */
           }
@@ -119,8 +124,12 @@ export function useBroadcastSocket(types: string[]): {
         }
       };
 
+      let dead = false;
       const onDead = () => {
-        if (disposed) return;
+        // onerror is followed by onclose for the same failure — retry
+        // once, not twice (double timers orphaned a second socket).
+        if (disposed || dead) return;
+        dead = true;
         scheduleRetry();
       };
       ws.onclose = onDead;
@@ -139,6 +148,7 @@ export function useBroadcastSocket(types: string[]): {
       retryTimer.current = setTimeout(connect, backoff);
     };
 
+    connectRef.current = connect;
     connect();
     return () => {
       disposed = true;

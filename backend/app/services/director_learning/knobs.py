@@ -32,6 +32,7 @@ convention (W5 attacks exactly this).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
@@ -200,7 +201,10 @@ def register_knob(spec: KnobSpec) -> KnobSpec:
 def clamp_value(knob: str, value: float) -> float:
     """Clamp ``value`` to the knob's registry bounds (step-grid clean)."""
     spec = ensure_adjustable(knob)
-    clamped = max(spec.min_value, min(spec.max_value, float(value)))
+    numeric = float(value)
+    if math.isnan(numeric):
+        return spec.default
+    clamped = max(spec.min_value, min(spec.max_value, numeric))
     # Kill float dust from uplift arithmetic (0.1 - 0.02 etc.).
     return round(clamped, 4)
 

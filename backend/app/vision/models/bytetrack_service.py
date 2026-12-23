@@ -360,60 +360,45 @@ class ByteTrackService:
         detections: List[Dict[str, Any]],
         frame_shape: Tuple[int, int],
     ) -> List[TrackedObject]:
-        """Simple IOU-based tracking fallback"""
-        
+        """Simple distance-based tracking fallback."""
         tracked = []
         current_time = time.time()
-        
+        matched_ids = set()
         for det in detections:
             bbox = det.get("bbox_pixels", det.get("bbox", [0, 0, 0, 0]))
             if len(bbox) != 4:
                 continue
-            
             x, y, w, h = bbox
             center = (x + w / 2, y + h / 2)
-            
-            # Find best matching existing track
-            best_match = None
-            best_dist = float('inf')
-            
+            best_match, best_dist = None, float('inf')
             for track_id, obj in self.tracks.items():
-                if not obj.is_active:
+                if not obj.is_active or track_id in matched_ids:
                     continue
-                
-                dist = np.sqrt(
-                    (center[0] - obj.center[0])**2 +
-                    (center[1] - obj.center[1])**2
-                )
-                
+                dist = np.sqrt((center[0] - obj.center[0]) ** 2
+                               + (center[1] - obj.center[1]) ** 2)
                 if dist < best_dist and dist < 100:
-                    best_dist = dist
-                    best_match = track_id
-            
+                    best_dist, best_match = dist, track_id
             if best_match is not None:
                 obj = self.tracks[best_match]
-                
-                # Update velocity
                 dt = max(0.001, current_time - obj.last_seen)
-                obj.velocity = (
-                    (center[0] - obj.center[0]) / dt,
-                    (center[1] - obj.center[1]) / dt,
-                )
-                obj.speed = np.sqrt(obj.velocity[0]**2 + obj.velocity[1]**2)
-                
+                obj.velocity = ((center[0] - obj.center[0]) / dt,
+                                (center[1] - obj.center[1]) / dt)
+                obj.speed = np.sqrt(obj.velocity[0] ** 2 + obj.velocity[1] ** 2)
                 obj.bbox = (x, y, w, h)
                 obj.center = center
+                obj.confidence = det.get("confidence", obj.confidence)
                 obj.last_seen = current_time
                 obj.frames_tracked += 1
                 obj.frames_lost = 0
                 obj.is_active = True
-                
+                obj.position_history.append((center[0], center[1], current_time))
+                if len(obj.position_history) > 100:
+                    obj.position_history = obj.position_history[-100:]
+                matched_ids.add(best_match)
                 tracked.append(obj)
             else:
-                # New track
                 new_id = self._next_track_id
                 self._next_track_id += 1
-                
                 obj = TrackedObject(
                     track_id=new_id,
                     class_id=det.get("class_id", 0),
@@ -421,18 +406,22 @@ class ByteTrackService:
                     confidence=det.get("confidence", 0.5),
                     bbox=(x, y, w, h),
                     center=center,
+                    frames_tracked=1,
                 )
-                
+                obj.position_history.append((center[0], center[1], current_time))
                 self.tracks[new_id] = obj
                 self._total_tracks_created += 1
+                matched_ids.add(new_id)
                 tracked.append(obj)
-        
+        # Age unmatched tracks (previously they stayed active forever).
+        for track_id, obj in list(self.tracks.items()):
+            if track_id not in matched_ids:
+                obj.frames_lost += 1
+                obj.is_active = obj.frames_lost < self.config.max_lost_frames
+                if obj.frames_lost > self.config.max_lost_frames * 2:
+                    del self.tracks[track_id]
         return tracked
-    
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # UTILITIES
-    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    
+
     def get_track(self, track_id: int) -> Optional[TrackedObject]:
         """Get a specific track"""
         return self.tracks.get(track_id)

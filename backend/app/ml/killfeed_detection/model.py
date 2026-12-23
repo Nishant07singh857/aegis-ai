@@ -132,8 +132,17 @@ class KillFeedModel(DetectionModelBase):
         if self._yolo is None:
             raise RuntimeError("call build() before freeze_backbone()")
         frozen = 0
-        for i, (name, param) in enumerate(self._yolo.model.named_parameters()):
-            if i < n_layers:
+        for name, param in self._yolo.model.named_parameters():
+            # Parameter names look like "model.<layer>.<...>": freeze by
+            # LAYER index, not by parameter-tensor count (each layer has
+            # several tensors, so counting tensors froze ~1 layer total).
+            parts = name.split(".")
+            layer_idx = None
+            for part in parts:
+                if part.isdigit():
+                    layer_idx = int(part)
+                    break
+            if layer_idx is not None and layer_idx < n_layers:
                 param.requires_grad = False
                 frozen += 1
         logger.info("froze %d backbone parameter groups (head-only fine-tune)", frozen)
@@ -153,6 +162,7 @@ class KillFeedModel(DetectionModelBase):
             conf=self.config.conf if conf is None else conf,
             iou=self.config.iou if iou is None else iou,
             device=self.device,
+            imgsz=self.config.imgsz,
             verbose=False,
         )
         out = []

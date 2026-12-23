@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import math
 import os
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -135,17 +136,24 @@ class MatchPointService:
         self, callback: Callable[[Dict[str, Any]], Awaitable[None]]
     ) -> None:
         """Register an async ``callback(message)`` invoked on state changes."""
-        self._listeners.append(callback)
+        if callback not in self._listeners:
+            self._listeners.append(callback)
 
     async def _notify(self, state: Dict[str, Any]) -> None:
         message = {"type": WS_MESSAGE_TYPE, "data": state}
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception:  # a broken WS listener must not break writes
+                logger.warning("matchpoint_listener_failed", exc_info=True)
 
     async def _notify_smash(self, snapshot: Dict[str, Any]) -> None:
         message = {"type": SMASH_WS_MESSAGE_TYPE, "data": snapshot}
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception:
+                logger.warning("matchpoint_listener_failed", exc_info=True)
 
     # ── reads ────────────────────────────────────────────────────
 
@@ -376,12 +384,18 @@ class MatchPointService:
             }
 
         on_match_point: List[Dict[str, Any]] = []
-        for entry in standings:
+        seen_teams: set = set()
+        for entry in standings or []:
+            if not isinstance(entry, dict) or not entry.get("team_id"):
+                continue
+            if entry["team_id"] in seen_teams:
+                continue
+            seen_teams.add(entry["team_id"])
             try:
                 total = float(entry.get("total_points", 0))
             except (TypeError, ValueError):
                 total = 0.0
-            if total >= threshold:
+            if math.isfinite(total) and total >= threshold:
                 if config["mode"] == "final_day_chicken":
                     reason = (
                         f"On match point — a WWCD on finals day {eff_day} wins "

@@ -17,17 +17,26 @@ setup: ## Install all components (backend deps + frontend deps)
 
 dev: up ## Start the dev stack via docker compose
 
-test: ## Run backend + frontend test suites
+test: ## Run backend tests (+ frontend tests if a test script exists)
 	$(MAKE) -C backend test
-	cd frontend && npm test -- --watchAll=false 2>/dev/null || echo "frontend tests: none configured"
+	@if node -e "process.exit(require('./frontend/package.json').scripts?.test?0:1)"; then \
+		cd frontend && npm test -- --watchAll=false; \
+	else echo "frontend tests: none configured (no test script in frontend/package.json)"; fi
 
-lint: ## Lint backend + frontend
+lint: ## Lint backend (+ frontend if a lint script exists)
 	$(MAKE) -C backend lint
-	cd frontend && npm run lint
+	@if node -e "process.exit(require('./frontend/package.json').scripts?.lint?0:1)"; then \
+		cd frontend && npm run lint; \
+	else echo "frontend lint: none configured (no lint script in frontend/package.json)"; fi
 
-build: ## Build all production images (backend + frontend)
-	$(MAKE) -C backend build
-	docker build -f frontend/Dockerfile -t aegis-frontend:latest ./frontend
+build: ## Build all production images (repo-root build context for both)
+	# Both Dockerfiles COPY paths prefixed backend/ resp. frontend/, so the
+	# build context MUST be the repo root (backend/Makefile's build target
+	# uses backend/ as context and cannot build backend/Dockerfile).
+	docker build -f backend/Dockerfile -t aegis-backend:latest .
+	docker build -f frontend/Dockerfile \
+		--build-arg NEXT_PUBLIC_API_URL=$${NEXT_PUBLIC_API_URL:-http://localhost:8000} \
+		-t aegis-frontend:latest .
 
 up: ## Start the full dev stack (postgres, redis, backend, frontend)
 	$(COMPOSE) up -d --build

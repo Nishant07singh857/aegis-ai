@@ -172,9 +172,8 @@ class KnockDetector(BaseDetector):
             feed_region = frame[y1:y2, x1:x2]
             
             if feed_region.size > 0:
-                from paddleocr import PaddleOCR
-                
                 if not hasattr(self, '_ocr'):
+                    from paddleocr import PaddleOCR
                     self._ocr = PaddleOCR(
                         use_angle_cls=True,
                         lang='en',
@@ -197,46 +196,29 @@ class KnockDetector(BaseDetector):
         return entries
     
     def _parse_event(self, text: str) -> Optional[KnockInfo]:
-        """Parse kill feed text into event"""
-        
+        """Parse kill feed text into event. Unknown text -> None."""
+        import re
         text = text.strip()
         if not text:
             return None
-        
         event = KnockInfo(feed_text=text)
-        
-        # Determine event type
         text_lower = text.lower()
-        
-        for keyword in self.knock_keywords:
-            if keyword in text_lower:
-                event.event_type = "knock"
-                break
-        
-        if not event.event_type:
-            for keyword in self.kill_keywords:
-                if keyword in text_lower:
-                    event.event_type = "kill"
-                    break
-        
-        if not event.event_type:
-            event.event_type = "kill"  # Default
-        
-        # Check for headshot
-        for indicator in self.headshot_indicators:
-            if indicator in text_lower:
-                event.headshot = True
-                break
-        
-        # Check for team wipe
-        if "squad" in text_lower or "team" in text_lower or "wipe" in text_lower:
-            event.is_team_wipe = True
-        
-        # Extract names (simplified - assumes "Name weapon Name" format)
+
+        def _has(words) -> bool:
+            return any(re.search(rf"\b{re.escape(w)}\b", text_lower) for w in words)
+
+        if _has(self.knock_keywords):
+            event.event_type = "knock"
+        elif _has(self.kill_keywords):
+            event.event_type = "kill"
+        else:
+            return None  # was: default "kill" for any OCR garbage
+        event.headshot = _has(self.headshot_indicators)
+        event.is_team_wipe = _has(["squad", "team", "wipe"])
         parts = text.split()
         if len(parts) >= 3:
             event.attacker_name = parts[0]
-            event.weapon = parts[1] if len(parts) > 1 else ""
+            event.weapon = parts[1]
             event.victim_name = parts[-1]
             event.confidence = 0.6
         elif len(parts) >= 2:
@@ -245,9 +227,8 @@ class KnockDetector(BaseDetector):
             event.confidence = 0.4
         else:
             event.confidence = 0.2
-        
         return event
-    
+
     def _deduplicate_events(self, events: List[KnockInfo]) -> List[KnockInfo]:
         """Remove duplicate events"""
         

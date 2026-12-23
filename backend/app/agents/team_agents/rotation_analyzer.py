@@ -41,29 +41,35 @@ class RotationPath:
     
     def add_point(self, x: float, y: float, timestamp: float, zone_phase: int = 0) -> None:
         """Add a point to the rotation path"""
+        speed = 0.0
+        is_stop = False
         if self.points:
             last = self.points[-1]
             distance = math.sqrt((x - last.x) ** 2 + (y - last.y) ** 2)
             dt = timestamp - last.timestamp
-            
+
             speed = distance / dt if dt > 0 else 0
             is_stop = speed < 1.0 and dt > 2.0  # Stopped for >2 seconds
-            
+
             if is_stop:
                 self.stops_count += 1
-            
+
             self.total_distance += distance
             self.max_speed = max(self.max_speed, speed)
-            
-            # Update average speed
-            if len(self.points) > 1:
-                total_time = timestamp - self.points[0].timestamp
-                self.average_speed = self.total_distance / total_time if total_time > 0 else 0
-        
+
+            # Average speed over the whole path. The old
+            # `len(self.points) > 1` guard skipped the second point,
+            # so a 2-point path reported average_speed 0 (Phase 45).
+            total_time = timestamp - self.points[0].timestamp
+            self.average_speed = (
+                self.total_distance / total_time if total_time > 0 else 0
+            )
+
         self.points.append(RotationPoint(
             x=x, y=y, timestamp=timestamp,
-            speed=self.average_speed if self.points else 0,
-            is_stop=is_stop if self.points else False,
+            # Instantaneous segment speed, not the path average.
+            speed=speed,
+            is_stop=is_stop,
             zone_phase=zone_phase,
         ))
     

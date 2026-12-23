@@ -3,6 +3,9 @@
 AEGIS AI - Overlay Management Module
 Real-time overlay WebSocket server, layout management,
 and data pushing for broadcast graphics.
+
+DORMANT (Phase 45 audit): zero production callers outside this package
+and its tests; live overlays are served by the frontend/API path.
 """
 
 from .overlay_server import OverlayServer, OverlayClient, OverlayMessage

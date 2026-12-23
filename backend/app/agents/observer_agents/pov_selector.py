@@ -97,6 +97,14 @@ class POVCandidate:
     created_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
     min_duration: float = 5.0  # Minimum seconds to show
+
+    # Constructor priority_score, captured before select_best_candidate
+    # overwrites priority_score with the scored value. Scoring from
+    # the mutated field accumulated bonuses on every re-score (Phase 45).
+    base_priority_score: float = field(default=0.0, init=False)
+
+    def __post_init__(self) -> None:
+        self.base_priority_score = self.priority_score
     
     def is_valid(self) -> bool:
         """Check if candidate is still valid"""
@@ -518,7 +526,7 @@ class POVSelector(BaseAgent):
         director_state: Any,
     ) -> float:
         """Score a candidate with comprehensive factors"""
-        score = candidate.priority_score
+        score = candidate.base_priority_score
         
         # Fight intensity bonus
         if candidate.is_fight:

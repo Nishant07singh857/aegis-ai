@@ -179,6 +179,7 @@ class ModelLoader:
                 return self.loaded_models[model_name]
             
             # Check GPU memory
+            alloc_id = None
             if self.gpu_manager:
                 memory_mb = model_info.estimated_memory_mb
                 alloc_id = self.gpu_manager.allocate_model(model_name, gpu_id)
@@ -221,9 +222,13 @@ class ModelLoader:
                     return model
                 else:
                     model_info.status = ModelStatus.ERROR
+                    if alloc_id is not None and self.gpu_manager:
+                        self.gpu_manager.deallocate_model(alloc_id, gpu_id)
                     
             except Exception as e:
                 model_info.status = ModelStatus.ERROR
+                if alloc_id is not None and self.gpu_manager:
+                    self.gpu_manager.deallocate_model(alloc_id, gpu_id)
                 self._log.error(f"Failed to load {model_name}: {scrub_db_error_text(e)}")
         
         return None
@@ -305,7 +310,7 @@ class ModelLoader:
             import numpy as np
             
             # Create dummy input
-            h, w = info.input_size
+            w, h = info.input_size  # input_size is (width, height)
             dummy_input = np.random.randint(0, 255, (h, w, 3), dtype=np.uint8)
             
             # Run inference

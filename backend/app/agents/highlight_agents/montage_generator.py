@@ -3,6 +3,11 @@
 AEGIS AI - Montage Generator
 Automatically creates highlight montages from multiple clips.
 Adds music synchronization, transitions, and effects.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -121,7 +126,7 @@ class MontageGenerator(BaseAgent):
         """Generate a montage from clips"""
         
         montage = Montage(
-            montage_id=f"montage_{int(time.time())}",
+            montage_id=f"montage_{int(time.time()*1000)}_{__import__('uuid').uuid4().hex[:8]}",
             title=title or f"{style.value.title()} Montage",
             style=style,
             music_genre=music_genre,
@@ -136,7 +141,9 @@ class MontageGenerator(BaseAgent):
         clips_count = len(clips)
         avg_duration = target_duration_ms / clips_count
         
-        # Sort clips by excitement for hype montages
+        # Sort a COPY: sorting the caller's list in place mutated
+        # their data (and generate_player_montage's input too).
+        clips = list(clips)
         if style == MontageStyle.HYPE:
             clips.sort(key=lambda c: c.get("excitement_score", 0), reverse=True)
         elif style == MontageStyle.CHRONOLOGICAL:
@@ -151,7 +158,7 @@ class MontageGenerator(BaseAgent):
             base_duration = avg_duration
             
             # More exciting clips get more time
-            excitement = clip.get("excitement_score", 50)
+            excitement = max(0, min(100, clip.get("excitement_score", 50) or 0))
             duration_multiplier = 0.5 + (excitement / 100)
             
             # Align to nearest beat
@@ -215,7 +222,7 @@ class MontageGenerator(BaseAgent):
         """Generate player spotlight montage"""
         
         # Sort by excitement
-        player_clips.sort(key=lambda c: c.get("excitement_score", 0), reverse=True)
+        player_clips = sorted(player_clips, key=lambda c: c.get("excitement_score", 0), reverse=True)
         
         # Take top clips
         top_clips = player_clips[:8]

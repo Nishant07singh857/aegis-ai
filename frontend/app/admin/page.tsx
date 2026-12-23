@@ -57,11 +57,13 @@ function apiErrorInfo(e: unknown): { status?: number; message: string } {
   const err = e as ApiErrorLike;
   const body = err?.body;
   let message = "Request failed";
-  if (body && typeof body === "object") {
+  if (typeof body === "string" && body) message = body;
+  else if (body && typeof body === "object") {
     const b = body as { message?: unknown; detail?: unknown };
     if (typeof b.message === "string" && b.message) message = b.message;
     else if (typeof b.detail === "string" && b.detail) message = b.detail;
   }
+  else if (e instanceof Error && e.message) message = e.message;
   if (typeof err?.status === "number") return { status: err.status, message: `(${err.status}) ${message}` };
   return { message };
 }
@@ -342,7 +344,7 @@ function AdminPageInner() {
           )}
         </Card>
 
-        <Card title="Agent logs">
+        <Card title="Agent logs" action={<SourceBadge source={logs.demo} />}>
           {!logs.data && !logs.error && <Loading label="Loading agent logs…" />}
           {logs.error && <ErrorState message={logs.error.message} onRetry={() => void logs.load()} />}
           {logs.data && logRows.length === 0 && <EmptyState message="No agent logs yet." />}

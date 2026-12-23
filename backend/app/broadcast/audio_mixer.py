@@ -138,7 +138,9 @@ class AudioMixer:
     async def unmute_channel(self, channel: AudioChannel) -> None:
         """Unmute an entire channel"""
         for source in self.sources.values():
-            if source.channel == channel:
+            # Respect per-source mute: channel unmute must not resurrect
+            # a source the operator muted individually.
+            if source.channel == channel and not source.muted:
                 await self.obs.set_mute(source.name, False)
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -151,10 +153,13 @@ class AudioMixer:
         self.is_ducking = enable
         
         for source in self.sources.values():
-            if source.channel in [AudioChannel.GAME, AudioChannel.MUSIC]:
+            if source.channel in [AudioChannel.GAME, AudioChannel.MUSIC] and not source.muted:
                 if enable:
-                    # Reduce volume
-                    new_vol = source.volume * source.ducking_reduction
+                    # Duck relative to the effective (channel-scaled) level,
+                    # matching the restore branch below.
+                    new_vol = (source.volume
+                               * self.channel_volumes[source.channel]
+                               * source.ducking_reduction)
                     await self.obs.set_volume(source.name, new_vol)
                 else:
                     # Restore volume
@@ -167,8 +172,8 @@ class AudioMixer:
         """Duck other audio during replay"""
         
         for source in self.sources.values():
-            if source.channel not in [AudioChannel.REPLAY, AudioChannel.MASTER]:
-                new_vol = source.volume * 0.3  # Reduce to 30%
+            if source.channel not in [AudioChannel.REPLAY, AudioChannel.MASTER] and not source.muted:
+                new_vol = source.volume * self.channel_volumes[source.channel] * 0.3
                 await self.obs.set_volume(source.name, new_vol)
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

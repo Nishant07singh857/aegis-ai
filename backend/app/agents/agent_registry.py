@@ -33,7 +33,9 @@ class AgentRecord:
     agent_instance: BaseAgent
     priority: AgentPriority
     registered_at: float = field(default_factory=time.time)
-    last_heartbeat: float = 0.0
+    # Grace period: a freshly registered agent has not had a chance
+    # to heartbeat yet; 0.0 made it instantly 'unhealthy' (age = epoch).
+    last_heartbeat: float = field(default_factory=time.time)
     is_active: bool = False
     
     def get_summary(self) -> Dict[str, Any]:
@@ -177,14 +179,14 @@ class AgentRegistry:
     def mark_active(self, agent_id: str) -> None:
         """Mark an agent as active"""
         record = self.agents.get(agent_id)
-        if record:
+        if record and not record.is_active:
             record.is_active = True
             self._total_started += 1
     
     def mark_inactive(self, agent_id: str) -> None:
         """Mark an agent as inactive"""
         record = self.agents.get(agent_id)
-        if record:
+        if record and record.is_active:
             record.is_active = False
             self._total_stopped += 1
     
@@ -254,7 +256,7 @@ class AgentRegistry:
     
     def get_agent_ids_by_type(self, agent_type: str) -> List[str]:
         """Get agent IDs for a specific type"""
-        return self.agents_by_type.get(agent_type, [])
+        return list(self.agents_by_type.get(agent_type, []))
     
     def find_agents(
         self,

@@ -89,6 +89,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import math
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -364,8 +365,15 @@ MAX_CAMERA_SLOT = 16
 
 def _validate_camera(slot: object) -> int:
     """Validate an observer camera slot (Phase 17 W2)."""
+    if isinstance(slot, bool) or (isinstance(slot, float) and not slot.is_integer()):
+        raise ValueError(
+            f"Invalid camera slot {slot!r}: must be an integer "
+            f"1..{MAX_CAMERA_SLOT}."
+        )
     try:
         n = int(slot)  # type: ignore[arg-type]
+        if isinstance(slot, str) and str(n) != slot.strip():
+            raise ValueError("non-integer camera slot")
     except (TypeError, ValueError):
         raise ValueError(
             f"Invalid camera slot {slot!r}: must be an integer "
@@ -918,8 +926,15 @@ class DirectorService:
         reason = (reason or "").strip()
         if not reason:
             raise ValueError("Suggestion reason must be a non-empty string.")
-        confidence = max(0.0, min(1.0, float(confidence)))
-        ttl_seconds = max(1.0, float(ttl_seconds))
+        try:
+            confidence = float(confidence)
+            ttl_seconds = float(ttl_seconds)
+        except (TypeError, ValueError):
+            raise ValueError("confidence and ttl_seconds must be numeric.")
+        if not math.isfinite(confidence) or not math.isfinite(ttl_seconds):
+            raise ValueError("confidence and ttl_seconds must be finite.")
+        confidence = max(0.0, min(1.0, confidence))
+        ttl_seconds = max(1.0, ttl_seconds)
 
         async with self._lock:
             self._prune_expired()
@@ -1247,6 +1262,12 @@ class DirectorService:
         phase = str(phase or "")
         if phase == self._last_phase_suggestion_phase:
             return []
+        if self._state.get("mode") != "semi_auto":
+            # Do not consume the phase entry: proposals only land in
+            # semi_auto, so recording it now would suppress the
+            # suggestion forever if the operator flips mode later
+            # in the same phase.
+            return []
         self._last_phase_suggestion_phase = phase
         return await self.propose_phase_suggestions({"phase": phase})
 
@@ -1470,7 +1491,10 @@ class DirectorService:
 
     async def _broadcast(self, message: Dict[str, Any]) -> None:
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception:  # a broken WS listener must not break a write
+                pass
 
 
 #: Process-wide singleton used by the API router and app/main.py.

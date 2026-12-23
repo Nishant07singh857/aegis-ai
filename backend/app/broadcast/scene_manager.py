@@ -99,6 +99,9 @@ class SceneManager:
         
         if response.success:
             self.scenes.pop(name, None)
+            if self.active_scene == name:
+                self.active_scene = None
+            self.scene_history = [s for s in self.scene_history if s != name]
             self._log.info(f"Scene removed: {name}")
             return True
         return False
@@ -138,9 +141,9 @@ class SceneManager:
     async def switch_back(self) -> bool:
         """Switch to previous scene"""
         if len(self.scene_history) >= 2:
-            previous = self.scene_history[-2]
-            self.scene_history.pop()  # Remove current
-            return await self.switch_to(previous)
+            # switch_to() appends, so history becomes [..., current, previous]
+            # and a second switch_back toggles back instead of sticking.
+            return await self.switch_to(self.scene_history[-2])
         return False
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -161,7 +164,7 @@ class SceneManager:
         })
         
         if response.success:
-            item_id = response.data.get("sceneItemId", 0)
+            item_id = (response.data or {}).get("sceneItemId", 0)
             
             if scene_name in self.scenes:
                 self.scenes[scene_name].items.append(SceneItem(

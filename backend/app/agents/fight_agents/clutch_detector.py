@@ -3,6 +3,11 @@
 AEGIS AI - Clutch Detector
 Detects 1vX situations, calculates clutch probability,
 tracks clutch attempts, and determines entertainment value.
+
+DORMANT IN PRODUCTION (Phase 45 verified): not instantiated by
+app/main.py or any live service; reachable only via the dormant
+AgentOrchestrator or direct calls/tests. Heuristic scores here are
+not measured probabilities and must not be presented as live data.
 """
 
 import time
@@ -322,6 +327,26 @@ class ClutchDetector(BaseAgent):
         
         return clutch_id
     
+    def _update_clutch(self, clutch, enemy_players, player_hp, player_armor):
+        """Refresh an already-tracked clutch (was called but never
+        defined: second detect_clutch for a player raised
+        AttributeError)."""
+        clutch.enemy_players = max(0, enemy_players)
+        clutch.player_hp = player_hp
+        clutch.player_armor = player_armor
+        # Base probability follows the CURRENT numbers, not the
+        # numbers at first detection.
+        clutch_type = self._determine_clutch_type(
+            clutch.alive_teammates, clutch.enemy_players)
+        if clutch_type:
+            clutch.clutch_type = clutch_type
+            clutch.base_probability = self.base_probabilities.get(clutch_type, clutch.base_probability)
+        clutch.adjusted_probability = self._calculate_adjusted_probability(clutch)
+        clutch.probability_history.append(clutch.adjusted_probability)
+        clutch.difficulty = self._determine_difficulty(clutch.adjusted_probability)
+        clutch.highlight_worthy = clutch.adjusted_probability < self.highlight_threshold
+        clutch.entertainment_value = self._calculate_entertainment_value(clutch)
+
     def _determine_clutch_type(
         self,
         alive_teammates: int,
@@ -412,10 +437,10 @@ class ClutchDetector(BaseAgent):
         history = self.player_history.get(clutch.player_id)
         if history and history.total_attempts >= 5:
             # Experienced clutch player bonus
-            if history.success_rate > 0.3:
-                adjusted += 0.05
-            elif history.success_rate > 0.5:
+            if history.success_rate > 0.5:
                 adjusted += 0.10
+            elif history.success_rate > 0.3:
+                adjusted += 0.05
         
         return max(0.01, min(0.95, adjusted))  # Clamp between 1% and 95%
     
@@ -489,11 +514,16 @@ class ClutchDetector(BaseAgent):
         elif event_type == "enemy_killed":
             clutch.enemies_killed += 1
             clutch.damage_dealt += data.get("damage", 0)
-            
-            # Check if clutch won
-            if clutch.enemy_players <= 1 and event_type == "enemy_killed":
-                clutch.enemy_players = 0
+            # A kill removes an enemy (previously only a knock did,
+            # so a 1v4 could kill 3 and still show 4 enemies and
+            # never resolve as won).
+            clutch.enemy_players = max(0, clutch.enemy_players - 1)
+            if clutch.enemy_players == 0:
                 self._resolve_clutch(clutch_id, won=True)
+            elif clutch.enemy_players == 1:
+                clutch.phase = ClutchPhase.FINAL_OPPONENT
+                clutch.adjusted_probability = self._calculate_adjusted_probability(clutch)
+                clutch.probability_history.append(clutch.adjusted_probability)
         
         elif event_type == "damage_taken":
             damage = data.get("damage", 0)
@@ -510,13 +540,15 @@ class ClutchDetector(BaseAgent):
         
         elif event_type == "teammate_revived":
             clutch.alive_teammates += 1
-            clutch.knocked_teammates -= 1
+            clutch.knocked_teammates = max(0, clutch.knocked_teammates - 1)
             # Re-evaluate if still a clutch
             new_prob = self._calculate_adjusted_probability(clutch)
             clutch.adjusted_probability = new_prob
         
         elif event_type == "player_knocked":
-            if clutch.player_hp <= 0:
+            # Knocked clutch player with no alive teammate cannot win
+            # it (hp need not be 0 — knocked is not dead).
+            if clutch.alive_teammates == 0:
                 self._resolve_clutch(clutch_id, won=False)
         
         elif event_type == "engaged":
@@ -581,7 +613,7 @@ class ClutchDetector(BaseAgent):
         duration = (clutch.resolved_at - clutch.detected_at) if clutch.resolved_at else 0
         
         # Update player history
-        self._update_player_history(clutch.player_id, won)
+        self._update_player_history(clutch.player_id, won, clutch)
         
         # Update team tracking
         if clutch.team_id not in self.team_clutch_attempts:
@@ -641,7 +673,7 @@ class ClutchDetector(BaseAgent):
                 player_id=player_id,
             )
     
-    def _update_player_history(self, player_id: str, won: Optional[bool]) -> None:
+    def _update_player_history(self, player_id: str, won: Optional[bool], clutch=None) -> None:
         """Update player clutch history"""
         history = self.player_history.get(player_id)
         if not history:
@@ -661,6 +693,15 @@ class ClutchDetector(BaseAgent):
             if history.total_attempts > 0 else 0
         )
         
+        if clutch is not None and history.total_attempts:
+            n = history.total_attempts
+            history.avg_enemies_killed_per_attempt = (
+                history.avg_enemies_killed_per_attempt * (n - 1) + clutch.enemies_killed) / n
+            history.avg_damage_per_attempt = (
+                history.avg_damage_per_attempt * (n - 1) + clutch.damage_dealt) / n
+            bt = history.by_type.setdefault(clutch.clutch_type.value, {"attempts": 0, "won": 0})
+            bt["attempts"] += 1
+            if won: bt["won"] += 1
         history.most_recent = time.time()
     
     def get_player_clutch_stats(self, player_id: str) -> Optional[Dict[str, Any]]:
@@ -778,7 +819,7 @@ class ClutchDetector(BaseAgent):
     def get_stats(self) -> Dict[str, Any]:
         """Get clutch detection statistics"""
         return {
-            "active_clutches": len(self.active_clutches),
+            "active_clutches": sum(1 for c in self.active_clutches.values() if c.is_active()),
             "total_players_tracked": len(self.player_history),
             "clutches_by_type": {
                 c.clutch_type.value: len([
@@ -792,6 +833,8 @@ class ClutchDetector(BaseAgent):
     def reset(self) -> None:
         """Reset detector state"""
         self.active_clutches.clear()
+        self.player_history.clear()
+        self.team_clutch_attempts.clear()
         self._log.info("Clutch detector reset")
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

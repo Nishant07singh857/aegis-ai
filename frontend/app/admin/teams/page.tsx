@@ -74,20 +74,29 @@ function formFromTeam(t: Team): TeamFormState {
 }
 
 /**
- * The API stores `colors` opaquely; accept JSON (object/array) or a
- * comma-separated list and send it in the matching shape.
+ * Backend TeamCreate/TeamUpdate `colors` is a dict (e.g.
+ * {"primary": "#ff0000", "secondary": "#000000"}) — arrays and plain
+ * strings are rejected with 422, so only a JSON object is accepted.
  */
 function colorsPayload(raw: string): { value?: unknown; error?: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { value: undefined };
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-    const parsed = parseJsonField(trimmed, "Colors");
-    return parsed.ok ? { value: parsed.value } : { error: parsed.error };
+  if (!trimmed.startsWith("{")) {
+    return {
+      error:
+        'Colors must be a JSON object, e.g. {"primary": "#ff0000", "secondary": "#000000"}.',
+    };
   }
-  if (trimmed.includes(",")) {
-    return { value: trimmed.split(",").map((c) => c.trim()).filter(Boolean) };
+  const parsed = parseJsonField(trimmed, "Colors");
+  if (!parsed.ok) return { error: parsed.error };
+  if (
+    !parsed.value ||
+    typeof parsed.value !== "object" ||
+    Array.isArray(parsed.value)
+  ) {
+    return { error: "Colors must be a JSON object." };
   }
-  return { value: trimmed };
+  return { value: parsed.value };
 }
 
 function TeamForm({
@@ -164,13 +173,13 @@ function TeamForm({
       <Field
         label="Colors"
         htmlFor="team-colors"
-        hint='Optional. JSON like ["#ff0000", "#000000"] or a comma-separated list.'
+        hint='Optional. JSON object like {"primary": "#ff0000", "secondary": "#000000"}.'
       >
         <FieldInput
           id="team-colors"
           value={form.colors}
           onChange={(v) => set("colors", v)}
-          placeholder='["#ff0000", "#000000"]'
+          placeholder='{"primary": "#ff0000", "secondary": "#000000"}'
         />
       </Field>
       <Field label="Status" htmlFor="team-active">
@@ -202,7 +211,7 @@ function TeamsPageInner() {
   const { token, isAuthed, logout } = useAuth();
   const { toasts, show, dismiss } = useToast();
 
-  const list = useAdminList<Team>("/api/v1/teams", token);
+  const list = useAdminList<Team>("/api/v1/teams?limit=500", token);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Team | null>(null);
   const [creating, setCreating] = useState(false);

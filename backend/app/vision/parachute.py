@@ -82,6 +82,9 @@ class ParachutePhaseDetector:
                 "missing signal(s): players_alive, kills_so_far and "
                 "match_elapsed_s are all required — phase not guessed",
             )
+        if (players_alive < 0 or players_alive > full_lobby
+                or kills_so_far < 0 or match_elapsed_s < 0):
+            return _result(DropPhase.UNKNOWN, "implausible signal values")
         if kills_so_far > 0 or players_alive < full_lobby:
             return _result(
                 DropPhase.LANDED,

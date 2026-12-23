@@ -152,7 +152,7 @@ class VehicleDetector(BaseDetector):
             
             results = self._model(frame, verbose=False)
             
-            vehicle_classes = [2, 3, 4, 5, 6, 7, 8]  # COCO vehicle classes
+            vehicle_classes = [2, 3, 5, 6, 7, 8]  # COCO car,motorcycle,bus,train,truck,boat
             
             for result in results:
                 boxes = result.boxes
@@ -196,65 +196,66 @@ class VehicleDetector(BaseDetector):
     
     def _map_class_to_vehicle(self, coco_class: int) -> str:
         """Map COCO class to BGMI vehicle type"""
+        # COCO ids: 2 car, 3 motorcycle, 5 bus, 6 train, 7 truck, 8 boat
         mapping = {
-            2: "dacia",      # car → Dacia
-            3: "motorcycle", # motorcycle → Bike
-            4: "buggy",      # airplane → Buggy (closest match)
-            5: "boat",       # boat → Boat
-            6: "pickup",     # bus → Pickup
-            7: "uaz",        # truck → UAZ
-            8: "brdm",       # train → BRDM
+            2: "dacia",
+            3: "motorcycle",
+            5: "pickup",   # bus -> closest large road vehicle
+            6: "brdm",     # train -> closest armoured/heavy
+            7: "uaz",      # truck
+            8: "boat",
         }
         return mapping.get(coco_class, "unknown")
     
     def _update_tracking(self, detected: List[VehicleInfo]) -> None:
-        """Update vehicle tracking with new detections"""
-        
+        """Update vehicle tracking with new detections."""
         current_time = time.time()
-        
-        # Simple tracking: match by proximity
+        matched_ids = set()
         for new_vehicle in detected:
-            matched = False
-            
-            for track_id, tracked in list(self.active_vehicles.items()):
-                # Check if same vehicle (within 100px)
+            best_id, best_dist = None, float("inf")
+            for track_id, tracked in self.active_vehicles.items():
+                if track_id in matched_ids:
+                    continue
                 dist = np.sqrt(
-                    (new_vehicle.position_x - tracked.position_x)**2 +
-                    (new_vehicle.position_y - tracked.position_y)**2
+                    (new_vehicle.position_x - tracked.position_x) ** 2
+                    + (new_vehicle.position_y - tracked.position_y) ** 2
                 )
-                
-                if dist < 100:
-                    # Update tracked vehicle
-                    tracked.position_x = new_vehicle.position_x
-                    tracked.position_y = new_vehicle.position_y
-                    tracked.timestamp = current_time
-                    
-                    # Calculate speed if moving
-                    if dist > 5:
-                        tracked.is_moving = True
-                        tracked.speed = dist / max(0.1, current_time - tracked.timestamp)
-                        tracked.direction = np.degrees(
-                            np.arctan2(
-                                new_vehicle.position_y - tracked.position_y,
-                                new_vehicle.position_x - tracked.position_x,
-                            )
-                        )
-                    
-                    matched = True
-                    break
-            
-            if not matched:
-                # New vehicle
+                if dist < best_dist and dist < 100:
+                    best_id, best_dist = track_id, dist
+            if best_id is not None:
+                tracked = self.active_vehicles[best_id]
+                # Motion BEFORE overwriting position/timestamp (previously
+                # dt was ~0 and direction was atan2(0, 0) == 0 always).
+                dt = current_time - tracked.timestamp
+                dx = new_vehicle.position_x - tracked.position_x
+                dy = new_vehicle.position_y - tracked.position_y
+                if dt > 0 and best_dist > 5:
+                    tracked.speed = best_dist / dt
+                    tracked.direction = float(np.degrees(np.arctan2(dy, dx)))
+                    tracked.is_moving = True
+                else:
+                    tracked.speed = 0.0
+                    tracked.is_moving = False
+                tracked.velocity_x = dx / dt if dt > 0 else 0.0
+                tracked.velocity_y = dy / dt if dt > 0 else 0.0
+                tracked.position_x = new_vehicle.position_x
+                tracked.position_y = new_vehicle.position_y
+                tracked.timestamp = current_time
+                new_vehicle.tracking_id = best_id
+                new_vehicle.speed = tracked.speed
+                new_vehicle.direction = tracked.direction
+                new_vehicle.is_moving = tracked.is_moving
+                matched_ids.add(best_id)
+            else:
                 new_vehicle.tracking_id = self._next_tracking_id
                 self._next_tracking_id += 1
                 self.active_vehicles[new_vehicle.tracking_id] = new_vehicle
-        
-        # Remove stale vehicles (not seen for 5 seconds)
+                matched_ids.add(new_vehicle.tracking_id)
         self.active_vehicles = {
             tid: v for tid, v in self.active_vehicles.items()
             if current_time - v.timestamp < 5.0
         }
-    
+
     def get_active_vehicles(self) -> List[VehicleInfo]:
         """Get currently tracked vehicles"""
         return list(self.active_vehicles.values())

@@ -397,6 +397,15 @@ class PointsCalculator:
             if most_kills_team in match_points:
                 match_points[most_kills_team]["bonus_points"] += bonus
                 match_points[most_kills_team]["total"] += bonus
+                # Standings totals must agree with the match breakdown.
+                tp = self.team_points.get(most_kills_team)
+                if tp is not None:
+                    tp.total_bonus_points += bonus
+                    tp.grand_total = (
+                        tp.total_placement_points
+                        + tp.total_kill_points
+                        + tp.total_bonus_points
+                    )
         
         # Store match results
         self.match_results[match_id] = match_points
@@ -470,7 +479,11 @@ class PointsCalculator:
         # Assign ranks
         for i, team in enumerate(teams):
             team.current_rank = i + 1
-            team.rank_change = team.previous_rank - team.current_rank
+            # previous_rank 0 = never ranked before; no fabricated drop.
+            team.rank_change = (
+                team.previous_rank - team.current_rank
+                if team.previous_rank > 0 else 0
+            )
         
         return teams
     

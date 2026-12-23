@@ -264,6 +264,8 @@ class EngagementTracker:
             conf = float(confidence)
         except (TypeError, ValueError):
             return
+        if not math.isfinite(conf):
+            return
         for team_id in team_ids or ():
             if not team_id:
                 continue
@@ -298,14 +300,14 @@ class EngagementTracker:
             return
         ts = self._clock() if now is None else float(now)
         px: Optional[float] = None
-        if distance_px is not None:
-            try:
+        try:
+            if distance_px is not None:
                 px = float(distance_px)
-            except (TypeError, ValueError):
-                px = None
-        elif distance_m is not None and px_per_meter:
-            px = float(distance_m) * float(px_per_meter)
-        if px is None:
+            elif distance_m is not None and px_per_meter:
+                px = float(distance_m) * float(px_per_meter)
+        except (TypeError, ValueError):
+            px = None
+        if px is None or not math.isfinite(px) or px < 0:
             return
         entry = self._team(team_id)
         self.stats["signals"] += 1
@@ -355,7 +357,7 @@ class EngagementTracker:
             value = float(heat)
         except (TypeError, ValueError):
             return
-        if value < 1.0:
+        if not math.isfinite(value) or value < 1.0:
             return
         self.note_convergence(
             team_id,
@@ -495,7 +497,7 @@ class EngagementTracker:
         """Apply decay for every tracked team. Returns the transitions
         this tick produced (also appended to the transition log)."""
         ts = self._clock() if now is None else float(now)
-        before = len(self._transitions)
+        before = self.stats["transitions"]
         for entry in list(self._teams.values()):
             self._refresh(entry, ts, ["decay_check"])
             # A fight whose activity clock expired is resolved here so
@@ -509,7 +511,8 @@ class EngagementTracker:
                 entry.fight_clutch = False
                 entry.fight_last_activity = 0.0
                 self._refresh(entry, ts, ["fight_activity_expired"])
-        return list(self._transitions)[before:]
+        produced = self.stats["transitions"] - before
+        return list(self._transitions)[-produced:] if produced else []
 
     # ── reads ────────────────────────────────────────────────────
 

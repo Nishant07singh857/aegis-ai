@@ -79,6 +79,8 @@ def extract_features(stats: Dict[str, float]) -> PlayerFeatures:
     top10_finishes, distance_travelled_km.
     """
     matches = float(stats.get("matches_played", 0) or 0)
+    if matches < 0:
+        raise ValueError(f"matches_played must be >= 0, got {matches}")
 
     def per_match(total: float) -> float:
         return total / matches if matches > 0 else float(total)
@@ -95,8 +97,12 @@ def extract_features(stats: Dict[str, float]) -> PlayerFeatures:
             + float(stats.get("heals", 0) or 0)
         ),
         assists=per_match(float(stats.get("assists", 0) or 0)),
-        survival_ratio=min(1.0, survival_min / MATCH_LENGTH_MIN),
-        top10_rate=(top10 / matches) if matches > 0 else 0.0,
+        survival_ratio=max(0.0, min(1.0, survival_min / MATCH_LENGTH_MIN)),
+        # With matches: top10 is a count. Without: per-match mode, a
+        # top10 value in [0, 1] is already a rate (was silently 0,
+        # which made anchor/igl unreachable in per-match mode).
+        top10_rate=max(0.0, min(1.0, (top10 / matches) if matches > 0
+                                 else (top10 if 0.0 <= top10 <= 1.0 else 0.0))),
         distance_km=per_match(float(stats.get("distance_travelled_km", 0) or 0)),
         matches=matches,
     )

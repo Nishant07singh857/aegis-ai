@@ -38,7 +38,7 @@ class GunshotReading:
     #: must be documented by the producer; never a guess by callers).
     intensity: float
     confidence: float  # 0..1
-    timestamp: float = 0.0
+    timestamp: float = None  # None = unknown; 0.0 is a real epoch reading
 
 
 class AudioGunshotProvider(ABC):
@@ -69,7 +69,7 @@ def poll_audio_signal(provider: AudioGunshotProvider):
 
     return FightSignalData(
         signal_type=FightSignal.SHOOTING,
-        timestamp=reading.timestamp or time.time(),
+        timestamp=reading.timestamp if reading.timestamp is not None else time.time(),
         source_team_id=reading.team_id,
         value=max(0.0, min(100.0, float(reading.intensity))),
         confidence=max(0.0, min(1.0, float(reading.confidence))),

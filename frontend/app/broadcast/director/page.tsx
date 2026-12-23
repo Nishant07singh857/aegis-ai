@@ -219,6 +219,28 @@ function DirectorConsoleInner() {
   const [busy, setBusy] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
+  // Last values seeded from the backend. WS frames arrive on EVERY
+  // director change; reseeding unconditionally erased in-progress
+  // composer text. Only reseed while the composer still shows the
+  // last seeded values (i.e. the operator has not edited them).
+  const seededLt = useRef({ title: "", subtitle: "" });
+  const composerRef = useRef({ title: "", subtitle: "" });
+  composerRef.current = { title, subtitle };
+  const seedComposer = useCallback(
+    (lt: { title: string; subtitle: string }) => {
+      const cur = composerRef.current;
+      if (
+        cur.title !== seededLt.current.title ||
+        cur.subtitle !== seededLt.current.subtitle
+      ) {
+        return; // operator is editing — never overwrite
+      }
+      seededLt.current = { title: lt.title, subtitle: lt.subtitle };
+      setTitle(lt.title);
+      setSubtitle(lt.subtitle);
+    },
+    []
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Live expiry countdowns for the suggestion queue.
@@ -235,17 +257,14 @@ function DirectorConsoleInner() {
         getDirectorSuggestions(token),
       ]);
       setState(s);
-      // Seed the composer from the live lower-third so the operator sees
-      // what is currently on screen.
-      setTitle(s.lower_third.title);
-      setSubtitle(s.lower_third.subtitle);
+      seedComposer(s.lower_third);
       setSuggestions(q);
     } catch (e) {
       setLoadError(actionErrorMessage(e));
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, seedComposer]);
 
   useEffect(() => {
     void load();
@@ -256,10 +275,9 @@ function DirectorConsoleInner() {
   useEffect(() => {
     if (directorState) {
       setState(directorState);
-      setTitle(directorState.lower_third.title);
-      setSubtitle(directorState.lower_third.subtitle);
+      seedComposer(directorState.lower_third);
     }
-  }, [directorState]);
+  }, [directorState, seedComposer]);
 
   // Suggestion frames: pending proposals join the queue; decided ones
   // (approved/rejected/expired) leave it. Local countdowns prune expired

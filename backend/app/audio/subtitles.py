@@ -66,11 +66,14 @@ def render_webvtt(cues: List[CaptionCue]) -> str:
     lines = ["WEBVTT - AEGIS AI commentary captions", ""]
     if not cues:
         return "\n".join(lines) + "\n"
-    origin = cues[0].start
-    for i, cue in enumerate(cues, start=1):
-        text = cue.text.replace("-->", "->").replace("\n", " ").strip()
+    origin = min(c.start for c in cues)
+    i = 0
+    for cue in sorted(cues, key=lambda c: c.start):
+        text = (cue.text.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\n", " ").strip())
         if not text:
             continue
+        i += 1
         lines.append(str(i))
         lines.append(
             f"{_vtt_timestamp(cue.start, origin)} --> {_vtt_timestamp(cue.end, origin)}"
@@ -122,6 +125,8 @@ class SubtitleStore:
 
     def cues(self, language: str, limit: int = 200) -> List[CaptionCue]:
         lang = (language or "en").strip().lower()
+        if limit <= 0:
+            return []  # items[-0:] would return everything
         with self._lock:
             items = list(self._cues.get(lang, []))
         return items[-limit:]
@@ -132,7 +137,7 @@ class SubtitleStore:
     def current(self, language: Optional[str] = None) -> Optional[dict]:
         """Cue active right now (for the captions overlay), or None."""
         now = time.time()
-        langs = [language] if language else ["hi", "en"]
+        langs = [language.strip().lower()] if language else ["hi", "en"]
         best: Optional[CaptionCue] = None
         with self._lock:
             for lang in langs:
@@ -146,6 +151,8 @@ class SubtitleStore:
     def latest(self, limit: int = 20) -> List[dict]:
         with self._lock:
             all_cues = [c for dq in self._cues.values() for c in dq]
+        if limit <= 0:
+            return []
         all_cues.sort(key=lambda c: c.start)
         return [c.to_dict() for c in all_cues[-limit:]]
 
@@ -153,6 +160,7 @@ class SubtitleStore:
         with self._lock:
             for dq in self._cues.values():
                 dq.clear()
+            self._match_started_at = None
 
 
 _store: Optional[SubtitleStore] = None

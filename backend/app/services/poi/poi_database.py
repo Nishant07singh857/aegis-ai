@@ -158,6 +158,13 @@ class POIDatabase:
                 cleaned.append(poi)
                 self._by_name[(fallback_map, key)] = poi
             if cleaned:
+                # A second file for the same map replaces the first:
+                # drop its stale by_name entries too (Phase 45).
+                new_ids = {id(p) for p in cleaned}
+                for old in self._by_map.get(fallback_map, []):
+                    key = (fallback_map, old["name"].casefold())
+                    if id(self._by_name.get(key)) not in new_ids:
+                        self._by_name.pop(key, None)
                 self._by_map[fallback_map] = cleaned
 
     # ── public contract ──────────────────────────────────────────

@@ -76,7 +76,10 @@ def _grenade_multi_kill(events: List[BufferedEvent]) -> List[Any]:
     moments: List[Any] = []
     by_killer: Dict[str, List[BufferedEvent]] = {}
     for k in kills:
-        by_killer.setdefault(k.payload.get("killer") or "Unknown", []).append(k)
+        killer = k.payload.get("killer")
+        if not killer or killer == "Unknown":
+            continue
+        by_killer.setdefault(killer, []).append(k)
     for killer, ks in by_killer.items():
         for i, anchor in enumerate(ks):
             window = [k for k in ks[i:] if 0.0 <= k.ts - anchor.ts <= 10.0]
@@ -120,11 +123,15 @@ def _sniper_triple(events: List[BufferedEvent]) -> List[Any]:
     moments: List[Any] = []
     by_killer: Dict[str, List[BufferedEvent]] = {}
     for k in kills:
-        by_killer.setdefault(k.payload.get("killer") or "Unknown", []).append(k)
+        killer = k.payload.get("killer")
+        if not killer or killer == "Unknown":
+            continue
+        by_killer.setdefault(killer, []).append(k)
     for killer, ks in by_killer.items():
         for i, anchor in enumerate(ks):
             window = [k for k in ks[i:] if 0.0 <= k.ts - anchor.ts <= 30.0]
             if len(window) >= 3:
+                window = window[:3]  # reason claims exactly a triple
                 moments.append(
                     ScoredMoment(
                         kind="sniper_triple",

@@ -184,6 +184,9 @@ class ScrcpyCapture:
         Return the latest decoded BGR frame, or None when no frame has
         arrived yet. Non-blocking.
         """
+        _proc = getattr(self, '_process', None)
+        if _proc is not None and _proc.poll() is not None:
+            return None  # dead process: no stale frame as live
         with self._latest_lock:
             frame = self._latest_frame
             return None if frame is None else frame.copy()

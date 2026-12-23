@@ -133,24 +133,30 @@ class PiPService:
         source key. Broadcasts the new state to listeners and publishes it
         on the event bus.
         """
+        # Validate EVERYTHING before mutating (Phase 45): a rejected
+        # partial update must leave the state untouched.
+        if inset_position is not None and inset_position not in INSET_POSITIONS:
+            raise PiPStateError(
+                f"Invalid inset_position {inset_position!r}: must be "
+                f"one of {', '.join(INSET_POSITIONS)}."
+            )
+        for field_name, value in (
+            ("main_source", main_source),
+            ("inset_source", inset_source),
+        ):
+            if value is not None and value not in SOURCES:
+                raise PiPStateError(
+                    f"Invalid {field_name} {value!r}: must be one of "
+                    f"{', '.join(SOURCES)}."
+                )
         async with self._lock:
             if inset_position is not None:
-                if inset_position not in INSET_POSITIONS:
-                    raise PiPStateError(
-                        f"Invalid inset_position {inset_position!r}: must be "
-                        f"one of {', '.join(INSET_POSITIONS)}."
-                    )
                 self._state["inset_position"] = inset_position
             for field_name, value in (
                 ("main_source", main_source),
                 ("inset_source", inset_source),
             ):
                 if value is not None:
-                    if value not in SOURCES:
-                        raise PiPStateError(
-                            f"Invalid {field_name} {value!r}: must be one of "
-                            f"{', '.join(SOURCES)}."
-                        )
                     self._state[field_name] = value
             if enabled is not None:
                 self._state["enabled"] = bool(enabled)
@@ -172,7 +178,11 @@ class PiPService:
 
     async def _broadcast(self, message: Dict[str, Any]) -> None:
         for listener in list(self._listeners):
-            await listener(message)
+            try:
+                await listener(message)
+            except Exception as exc:  # one bad listener blocks nobody
+                logger.warning("pip listener failed",
+                               error=scrub_db_error_text(exc)[:200])
 
     async def _publish_event(self, state: Dict[str, Any]) -> None:
         """Emit the change on the event bus (persistent event side).

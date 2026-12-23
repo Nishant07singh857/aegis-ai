@@ -239,7 +239,13 @@ class TapCalibration:
         calibration.per_serial.update(_parse_profile_map(data.get("per_serial")))
         raw_calibrated = data.get("calibrated_profiles")
         if isinstance(raw_calibrated, (list, tuple, set)):
-            calibration.calibrated_profiles = {str(k) for k in raw_calibrated}
+            # Honesty ledger (Phase 45): a key only counts as calibrated
+            # when the file actually supplied usable points for it —
+            # otherwise the built-in estimates would inherit the flag.
+            supplied = set(file_profiles) | set(calibration.per_serial)
+            calibration.calibrated_profiles = {
+                str(k) for k in raw_calibrated if str(k) in supplied
+            }
         logger.info(
             "pov_calibration_loaded",
             path=effective,

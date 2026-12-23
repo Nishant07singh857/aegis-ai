@@ -197,6 +197,9 @@ class TournamentService:
             )
         except (SQLAlchemyError, Exception) as exc:
             raise _db_unavailable(exc)
+        if tournament.status == STATUS_ACTIVE:
+            # Exactly one active tournament, however it became active.
+            await repo.deactivate_others(str(tournament.id))
         self.cache.invalidate()
         return _response(tournament)
 
@@ -222,6 +225,8 @@ class TournamentService:
             raise _db_unavailable(exc)
         if updated is None:
             return None
+        if updated.status == STATUS_ACTIVE:
+            await repo.deactivate_others(str(updated.id))
         self.cache.invalidate()
         return _response(updated)
 
@@ -249,6 +254,8 @@ class TournamentService:
             raise _db_unavailable(exc)
         if updated is None:
             return None
+        if updated.status == STATUS_ACTIVE:
+            await repo.deactivate_others(str(updated.id))
         self.cache.invalidate()
         return _response(updated)
 

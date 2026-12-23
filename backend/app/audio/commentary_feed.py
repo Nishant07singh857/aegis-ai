@@ -105,15 +105,41 @@ def _wav_to_pcm48_stereo(wav_path: Path) -> Optional[bytes]:
 def _apply_gain(pcm: bytes, gain: float) -> bytes:
     """Software gain on s16le samples. gain=1.0 is a pass-through copy."""
     if gain == 1.0:
-        return pcm
+        return pcm[: len(pcm) - (len(pcm) % 2)]
+    if gain != gain or gain in (float("inf"), float("-inf")):
+        gain = 0.0  # non-finite gain must not kill the writer thread
     samples = array.array("h")
-    samples.frombytes(pcm)
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
     if len(samples) % 2:
         samples = samples[:-1]
     if gain == 0.0:
         return b"\x00" * len(samples) * 2
     out = array.array("h", (max(-32768, min(32767, int(s * gain))) for s in samples))
     return out.tobytes()
+
+
+def _write_fifo_chunk(fd: int, chunk: bytes) -> None:
+    """Write a whole PCM chunk to a non-blocking FIFO.
+
+    os.write may accept only part of the chunk; ignoring the return
+    value (previous behaviour) silently dropped the remainder and
+    desynchronised the stream. Loop until written; EAGAIN with zero
+    bytes written propagates (caller drops + warns), EAGAIN after a
+    partial write drops only the remainder.
+    """
+    view = memoryview(chunk)
+    written = 0
+    while view:
+        try:
+            n = os.write(fd, view)
+        except OSError as exc:
+            if written and exc.errno in (errno.EAGAIN, errno.ENXIO):
+                return
+            raise
+        if n <= 0:
+            return
+        written += n
+        view = view[n:]
 
 
 class CommentaryAudioFeed:
@@ -206,7 +232,7 @@ class CommentaryAudioFeed:
 
     def suggestions(self, limit: int = 20) -> List[Dict[str, Any]]:
         """Human Assist suggestions (newest first). Empty in other modes."""
-        return list(reversed(list(self._suggestions)))[:limit]
+        return list(reversed(list(self._suggestions)))[:limit] if limit > 0 else []
 
     def latency_stats(self) -> Dict[str, Any]:
         """Real measured pipeline latency from enqueue_line runs.
@@ -640,7 +666,7 @@ class CommentaryAudioFeed:
                     if len(chunk) < CHUNK_BYTES:
                         chunk += b"\x00" * (CHUNK_BYTES - len(chunk))
                 try:
-                    os.write(fd, chunk)
+                    _write_fifo_chunk(fd, chunk)
                     self._track_no_reader_warned[language] = False
                 except OSError as exc:
                     if exc.errno in (errno.ENXIO, errno.EAGAIN):
@@ -703,7 +729,7 @@ class CommentaryAudioFeed:
                     if len(chunk) < CHUNK_BYTES:
                         chunk += b"\x00" * (CHUNK_BYTES - len(chunk))
                 try:
-                    os.write(fd, chunk)
+                    _write_fifo_chunk(fd, chunk)
                     self._no_reader_warned = False
                 except OSError as exc:
                     if exc.errno in (errno.ENXIO, errno.EAGAIN):
@@ -757,6 +783,8 @@ class CommentaryAudioFeed:
         }
 
     def recent_clips(self, limit: int = 20) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
         items = list(self._clips)[-limit:]
         items.reverse()
         return [

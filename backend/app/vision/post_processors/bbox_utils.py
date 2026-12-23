@@ -168,7 +168,9 @@ class BBoxOperations:
         """
         Soft-NMS: decays scores instead of removing boxes.
         """
-        boxes_array = np.array(boxes)
+        if not boxes:
+            return [], []
+        boxes_array = np.array(boxes, dtype=np.float64)
         scores_array = np.array(scores, dtype=np.float64)
         
         x1 = boxes_array[:, 0]
@@ -234,7 +236,7 @@ class BBoxOperations:
                 if j <= i or j in used:
                     continue
                 
-                if BBoxOperations.iou(box1, box2) > iou_threshold:
+                if BBoxOperations.iou(tuple(current_box), box2) > iou_threshold:  # grown box, for chains
                     # Merge: take union of boxes
                     x1, y1, w1, h1 = current_box
                     x2, y2, w2, h2 = box2
@@ -258,16 +260,12 @@ class BBoxOperations:
         width: int,
         height: int,
     ) -> Tuple[float, float, float, float]:
-        """Clip box to image boundaries"""
+        """Clip box to image bounds (fully-outside -> zero-size)."""
         x, y, w, h = box
-        
-        x = max(0, min(x, width - 1))
-        y = max(0, min(y, height - 1))
-        w = max(1, min(w, width - x))
-        h = max(1, min(h, height - y))
-        
-        return (x, y, w, h)
-    
+        x1, y1 = max(0.0, x), max(0.0, y)
+        x2, y2 = min(float(width), x + w), min(float(height), y + h)
+        return (x1, y1, max(0.0, x2 - x1), max(0.0, y2 - y1))
+
     @staticmethod
     def scale_box(
         box: Tuple[float, float, float, float],
@@ -291,7 +289,7 @@ class BBoxOperations:
     @staticmethod
     def box_aspect_ratio(box: Tuple[float, float, float, float]) -> float:
         """Get box aspect ratio (width/height)"""
-        return box[2] / max(1, box[3])
+        return box[2] / box[3] if box[3] else float('inf')  # max(1,h) broke normalized boxes
     
     @staticmethod
     def distance_between_boxes(

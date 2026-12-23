@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import logging
 import os
 import random
@@ -159,6 +160,7 @@ class KillFeedDataset:
         self.background_images: List[str] = []   # absolute paths, no boxes
         self.warnings: List[str] = []
         self._image_sizes: Dict[str, Tuple[int, int]] = {}
+        self._loaded_key: Optional[Tuple[str, Optional[str], str]] = None
 
     # ------------------------------------------------------------------
     # loading
@@ -171,6 +173,7 @@ class KillFeedDataset:
         if fmt == "auto":
             fmt = "coco" if manifest.lower().endswith(".json") else "csv"
 
+        self._loaded_key = (dataset_root, manifest, fmt)
         self.records, self.background_images, self.warnings = [], [], []
         if fmt == "csv":
             self._load_csv(dataset_root, manifest)
@@ -235,6 +238,9 @@ class KillFeedDataset:
 
     def _validate_box(self, x_min: float, y_min: float, x_max: float, y_max: float,
                       w: int, h: int, row_no: int) -> Optional[Tuple[float, float, float, float]]:
+        if not all(math.isfinite(v) for v in (x_min, y_min, x_max, y_max)):
+            self.warnings.append(f"row {row_no}: non-finite box dropped")
+            return None
         bw, bh = x_max - x_min, y_max - y_min
         if bw <= 0 or bh <= 0:
             self.warnings.append(f"row {row_no}: degenerate box dropped (w={bw:.1f}, h={bh:.1f})")
@@ -255,6 +261,14 @@ class KillFeedDataset:
         y_max_c = max(1.0, min(y_max, h))
         if (x_min_c, y_min_c, x_max_c, y_max_c) != (x_min, y_min, x_max, y_max):
             self.warnings.append(f"row {row_no}: box clipped to frame bounds")
+        # Re-validate AFTER clipping: a box fully outside the frame used
+        # to clip into a fabricated 1px box at the edge.
+        if (x_max_c - x_min_c) < self.config.min_box_pixels or \
+                (y_max_c - y_min_c) < self.config.min_box_pixels:
+            self.warnings.append(
+                f"row {row_no}: box dropped after clipping "
+                f"({x_max_c - x_min_c:.0f}x{y_max_c - y_min_c:.0f}px visible)")
+            return None
         return x_min_c, y_min_c, x_max_c, y_max_c
 
     def _load_csv(self, dataset_root: str, manifest: str) -> None:
@@ -355,6 +369,21 @@ class KillFeedDataset:
         """Images marked 'auto' are split by image (all boxes of one frame stay
         together — splitting by box would leak near-duplicate frames across
         train/val and inflate metrics)."""
+        # Same image in two explicit splits = train/val leakage; refuse.
+        explicit: Dict[str, set] = {}
+        for r in self.records:
+            if r.split != "auto":
+                explicit.setdefault(r.image_path, set()).add(r.split)
+        conflicts = {im: s for im, s in explicit.items() if len(s) > 1}
+        if conflicts:
+            raise ManifestError(
+                f"images assigned to multiple splits (leakage): "
+                f"{sorted(conflicts)[:5]}")
+        # A background image that also has boxes is not a background;
+        # keeping it would leak the same frame into another split with
+        # an empty label file.
+        boxed = {r.image_path for r in self.records}
+        self.background_images = [b for b in self.background_images if b not in boxed]
         rng = random.Random(self.config.split_seed)
         images = sorted({r.image_path for r in self.records})
         auto_images = [im for im in images
@@ -425,7 +454,22 @@ class KillFeedDataset:
             <out_dir>/dataset_card.json
         Returns dict with paths + stats. Idempotent: wipes <out_dir>/yolo first.
         """
-        if not self.records:
+        # Reload when asked for a different dataset than the one in
+        # memory (stale records used to be exported silently).
+        # Resolve manifest/fmt the same way load() does, else the key
+        # never matches (None/'auto' vs resolved) and every prepare
+        # needlessly reloads.
+        root_abs = os.path.abspath(dataset_root)
+        try:
+            resolved_manifest = manifest or self._find_manifest(root_abs)
+            resolved_fmt = fmt
+            if resolved_fmt == "auto":
+                resolved_fmt = ("coco" if resolved_manifest.lower().endswith(".json")
+                                else "csv")
+            want_key = (root_abs, resolved_manifest, resolved_fmt)
+        except Exception:
+            want_key = None  # let load() raise the proper error
+        if not self.records or self._loaded_key != want_key:
             self.load(dataset_root, manifest=manifest, fmt=fmt)
         stats = self.get_stats()
         if stats["num_boxes"] == 0:

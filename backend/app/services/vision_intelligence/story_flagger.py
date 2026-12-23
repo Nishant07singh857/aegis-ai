@@ -115,9 +115,9 @@ class StoryAutoFlagger:
         team_alive: Optional[Dict[str, int]] = None,
     ) -> Optional[Dict[str, Any]]:
         """A new fight was promoted: H2H moment (+ comeback candidate)."""
-        if not match_id or len(teams_involved) < 2:
-            return None
-        teams = sorted(str(t) for t in teams_involved)
+        teams = sorted({str(t) for t in teams_involved if t})
+        if not match_id or len(teams) != 2:
+            return None  # head-to-head is exactly two distinct teams
         result = await self._evaluate(
             "head_to_head",
             match_id,

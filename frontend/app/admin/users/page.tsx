@@ -80,13 +80,16 @@ function generatePassword(): string {
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
+      setFailed(false);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* user can select manually */
+      setFailed(true);
+      window.setTimeout(() => setFailed(false), 2500);
     }
   };
   return (
@@ -95,7 +98,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       onClick={() => void copy()}
       aria-label={label}
     >
-      {copied ? "Copied ✓" : "Copy"}
+      {copied ? "Copied ✓" : failed ? "Copy failed — select manually" : "Copy"}
     </ActionButton>
   );
 }
@@ -186,15 +189,37 @@ function UsersPageInner() {
     [teams.items]
   );
 
+  // Backend UserResponse sends tournament_id/team_id only (no names) —
+  // resolve display names from the already-loaded option lists.
+  const tournamentNameById = useMemo(
+    () => new Map(tournamentOptions.map((t) => [t.id, t.name])),
+    [tournamentOptions]
+  );
+  const teamNameById = useMemo(
+    () => new Map(teamOptions.map((t) => [t.id, t.name])),
+    [teamOptions]
+  );
+  const tournamentNameOf = useCallback(
+    (u: ManagedUser) =>
+      u.tournament_name ??
+      (u.tournament_id ? tournamentNameById.get(u.tournament_id) : undefined),
+    [tournamentNameById]
+  );
+  const teamNameOf = useCallback(
+    (u: ManagedUser) =>
+      u.team_name ?? (u.team_id ? teamNameById.get(u.team_id) : undefined),
+    [teamNameById]
+  );
+
   const rows = useMemo(() => {
     const items = users.items ?? [];
     const q = query.trim().toLowerCase();
     if (!q) return items;
     return items.filter((u) =>
-      [u.username, u.team_name, u.tournament_name]
+      [u.username, teamNameOf(u), tournamentNameOf(u)]
         .some((v) => (v ?? "").toLowerCase().includes(q))
     );
-  }, [users.items, query]);
+  }, [users.items, query, teamNameOf, tournamentNameOf]);
 
   const handle401 = useCallback(() => {
     logout();
@@ -401,12 +426,12 @@ function UsersPageInner() {
                           <Badge tone={roleTone(u.role)}>{u.role}</Badge>
                         </td>
                         <td className="py-2 pr-4 text-white/70">
-                          {u.tournament_name ?? "—"}
+                          {tournamentNameOf(u) ?? "—"}
                         </td>
                         <td className="py-2 pr-4">
-                          {u.team_name ? (
+                          {teamNameOf(u) || u.slot_number != null ? (
                             <span className="inline-flex items-center gap-2">
-                              <span className="text-white/85">{u.team_name}</span>
+                              <span className="text-white/85">{teamNameOf(u) ?? "—"}</span>
                               <Badge tone={u.slot_number != null ? "cyan" : "slate"}>
                                 {slotLabel(u.slot_number)}
                               </Badge>
@@ -535,7 +560,7 @@ function UsersPageInner() {
               <p>
                 This permanently removes <strong className="text-white">{deleting.username}</strong>{" "}
                 ({deleting.role}
-                {deleting.tournament_name ? ` · ${deleting.tournament_name}` : ""}). This cannot
+                {tournamentNameOf(deleting) ? ` · ${tournamentNameOf(deleting)}` : ""}). This cannot
                 be undone.
               </p>
               <p className="mt-2 text-white/50">

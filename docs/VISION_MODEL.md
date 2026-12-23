@@ -73,7 +73,7 @@ YOLO export via explicit override — it is not the shipped default.
    `backend/models/best.onnx` (versioned names when you iterate).
    No model file is committed (`.gitignore` covers
    `backend/models/*.onnx`).
-3. Point the backend at it:
+2. Point the backend at it:
 
 ```bash
 export VISION_MODEL_PATH=/opt/aegis/models/best.onnx
@@ -188,7 +188,7 @@ Rules:
 | name | model classes used | decode |
 |---|---|---|
 | `fight_detector` | all 7 (`player_shooting`, `player_knocked`, `explosion`, `muzzle_flash`, `blood_effect`, `damage_indicator`, `knock_animation`) | `yolov5` |
-| `knock_detector` | `player_knocked`, `knock_animation`, `blood_effect`, `damage_indicator` | `yolov5` |
+| `knock_detector` | `player_knocked`, `knock_animation`, `blood_effect`, `damage_indicator` (the `MODEL_DETECTOR_MAP` class_filter; the config label list is all 7 `DEFAULT_CLASSES`, output is filtered to these 4) | `yolov5` |
 | `killfeed` | `killfeed_entry` (single class) | `rfdetr` (shipped default; `yolov8` 2-class panel/entry by explicit override) |
 
 Any other name → `get_detector()` returns `None` (heuristic path).
