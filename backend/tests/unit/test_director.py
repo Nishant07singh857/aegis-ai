@@ -249,7 +249,7 @@ class TestPrincipalRole:
     def test_legacy_token_without_role_claim(self):
         """Pre-Phase-6 tokens carry no role claim; decode derives it."""
         import jwt as pyjwt
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
 
         from app.config import settings
         from app.core.security import security_manager
@@ -262,8 +262,8 @@ class TestPrincipalRole:
                 "username": "op",
                 "is_superuser": False,
                 "scopes": [],
-                "exp": datetime.utcnow() + timedelta(minutes=5),
-                "iat": datetime.utcnow(),
+                "exp": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5),
+                "iat": datetime.now(timezone.utc).replace(tzinfo=None),
                 "type": "access",
             }
             payload.update(claims)

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from collections import OrderedDict
+from typing import Any, Callable, Optional, Tuple
 
 from app.core.cache import cache_manager
 from ..db.error_scrub import scrub_db_error_text
@@ -22,6 +23,32 @@ from ..db.error_scrub import scrub_db_error_text
 logger = logging.getLogger("aegis.service_cache")
 
 DEFAULT_TTL = 60
+#: Phase 46: hard cap on the process-local tier. Keys embed entity
+#: ids (players/teams/tournaments), so an unbounded dict grew for the
+#: life of the process; the Redis tier was already TTL-bounded.
+DEFAULT_MAX_LOCAL_ENTRIES = 512
+
+
+def _copy_value(value: Any) -> Any:
+    """Copy plain containers recursively; pass objects through.
+
+    Cached lists/dicts are shared by reference otherwise: one caller
+    mutating its result corrupted every later reader (and the
+    writer's own object). QA fix: deepcopy also copied ORM rows
+    INSIDE a list/dict, breaking identity/session attachment — so
+    only plain containers (list/tuple/dict/set/frozenset) are
+    rebuilt and every non-container leaf (ORM row, scalar, custom
+    object) keeps identity.
+    """
+    if isinstance(value, list):
+        return [_copy_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_copy_value(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _copy_value(item) for key, item in value.items()}
+    if isinstance(value, (set, frozenset)):
+        return type(value)(_copy_value(item) for item in value)
+    return value
 
 
 class ServiceCache:
@@ -40,13 +67,16 @@ class ServiceCache:
         ttl: int = DEFAULT_TTL,
         serialize: Optional[Callable[[Any], Any]] = None,
         deserialize: Optional[Callable[[Any], Any]] = None,
+        max_local_entries: int = DEFAULT_MAX_LOCAL_ENTRIES,
     ) -> None:
         self.namespace = namespace
         self.ttl = ttl
         self._serialize = serialize or (lambda v: v)
         self._deserialize = deserialize or (lambda v: v)
         self._generation = 0
-        self._local: Dict[str, Tuple[float, Any]] = {}  # key -> (expires_at, value)
+        self._max_local_entries = max(1, int(max_local_entries))
+        # OrderedDict as LRU: most-recently-used at the end.
+        self._local: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
 
     # ---------- keying ----------
 
@@ -68,14 +98,18 @@ class ServiceCache:
         if entry is not None:
             expires_at, value = entry
             if expires_at > time.time():
-                return True, value
+                self._local.move_to_end(key)
+                return True, _copy_value(value)
             del self._local[key]
         return False, None
 
     async def set(self, kind: str, value: Any, *parts: str) -> None:
         """Populate both tiers. Never raises."""
         key = self._key(kind, *parts)
-        self._local[key] = (time.time() + self.ttl, value)
+        self._local[key] = (time.time() + self.ttl, _copy_value(value))
+        self._local.move_to_end(key)
+        while len(self._local) > self._max_local_entries:
+            self._local.popitem(last=False)  # evict least-recently-used
         try:
             await cache_manager.set(key, self._serialize(value), ttl=self.ttl)
         except Exception as exc:  # pragma: no cover - defensive

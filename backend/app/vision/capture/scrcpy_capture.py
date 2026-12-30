@@ -27,11 +27,12 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Optional
+from typing import Dict, List, Optional, Union
 
 import structlog
 
 from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
+from .config import DEFAULT_TIER_PROFILES, CaptureTier, CaptureTierProfile
 
 # NOTE: cv2 is imported at module top on purpose, so OpenCV's import-time
 # initialization happens in the main thread rather than lazily inside a
@@ -46,25 +47,60 @@ class ScrcpyCapture:
     Persistent scrcpy capture session for one Android device.
 
     Usage:
-        cap = ScrcpyCapture(serial="192.168.1.50:5555", max_size=960, max_fps=15)
+        cap = ScrcpyCapture(serial="192.168.1.50:5555", tier="program")
         cap.start()                       # raises RuntimeError when unavailable
         try:
             while running:
                 frame = cap.read_frame()  # numpy BGR array or None
         finally:
             cap.stop()
+
+    Phase 46 tiers: bare construction is the ANALYSIS tier (960/15,
+    unchanged from before); the on-air feed must pass
+    ``tier="program"`` (1920/60, 16 Mbps) or an explicit profile.
+    Explicit max_size/max_fps/video_bit_rate override the profile but
+    are reported verbatim by ``effective_tier()`` -- a capped program
+    feed shows ``meets_1080p60=False``, never a silent 1080p claim.
     """
 
     def __init__(
         self,
         serial: str,
-        max_size: int = 960,
-        max_fps: int = 15,
+        max_size: Optional[int] = None,
+        max_fps: Optional[int] = None,
         scrcpy_path: str = "scrcpy",
+        tier: Union[CaptureTier, str, None] = None,
+        profile: Optional[CaptureTierProfile] = None,
+        video_bit_rate: Optional[int] = None,
+        turn_screen_off: Optional[bool] = None,
+        stale_after_s: float = 5.0,
     ):
+        resolved = profile or DEFAULT_TIER_PROFILES[CaptureTier.coerce(tier)]
         self.serial = serial
-        self.max_size = max_size
-        self.max_fps = max_fps
+        self.tier = resolved.tier
+        # QA fix: explicit overrides go through the same clamping as
+        # effective_tier(), so the launched argv can never disagree
+        # with the reported tier (99999/0/1 used to launch verbatim
+        # while status reported 3840/1/100000).
+        clamped = CaptureTierProfile(
+            resolved.tier,
+            max_size=resolved.max_size if max_size is None else int(max_size),
+            max_fps=resolved.max_fps if max_fps is None else int(max_fps),
+            video_bit_rate=(
+                resolved.video_bit_rate if video_bit_rate is None
+                else int(video_bit_rate)
+            ),
+        )
+        self.max_size = clamped.max_size
+        self.max_fps = clamped.max_fps
+        self.video_bit_rate = clamped.video_bit_rate
+        # Default off (profile default): operator keeps screen
+        # visibility for setup/scrim checks; opt in for battery/heat.
+        self.turn_screen_off = (
+            resolved.turn_screen_off if turn_screen_off is None
+            else bool(turn_screen_off)
+        )
+        self.stale_after_s = max(0.5, float(stale_after_s))
         self.scrcpy_path = scrcpy_path
 
         self._fifo_path: Optional[str] = None
@@ -73,10 +109,42 @@ class ScrcpyCapture:
         self._reader_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._latest_frame = None
+        self._latest_frame_at = 0.0  # monotonic; 0 = no frame yet
         self._latest_lock = threading.Lock()
         self._frames_read = 0
         self._start_error: Optional[str] = None
         self._log = logger.bind(serial=serial)
+
+    def effective_tier(self) -> Dict[str, object]:
+        """Actual launch parameters as data (1080p claim is checkable)."""
+        return CaptureTierProfile(
+            self.tier,
+            max_size=self.max_size,
+            max_fps=self.max_fps,
+            video_bit_rate=self.video_bit_rate,
+            turn_screen_off=self.turn_screen_off,
+        ).as_dict()
+
+    def build_command(self, binary: str, fifo_path: str) -> List[str]:
+        """scrcpy argv for this session (pure; unit-testable)."""
+        cmd = [
+            binary,
+            "-s", self.serial,
+            "--no-display",
+            "--no-audio",
+            "--max-size", str(self.max_size),
+            "--max-fps", str(self.max_fps),
+            f"--video-bit-rate={self.video_bit_rate}",
+            "--video-codec=h264",
+            "--record-format=mkv",
+            "--record", fifo_path,
+        ]
+        if self.turn_screen_off:
+            # Mirroring continues with the phone screen dark: less
+            # heat/battery over a long match. Opt-in only (see
+            # __init__) so setup/scrim checks keep a visible screen.
+            cmd.append("--turn-screen-off")
+        return cmd
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # LIFECYCLE
@@ -101,18 +169,17 @@ class ScrcpyCapture:
         self._fifo_path = os.path.join(self._tmpdir, "video.mkv")
         os.mkfifo(self._fifo_path)
 
-        cmd = [
-            binary,
-            "-s", self.serial,
-            "--no-display",
-            "--no-audio",
-            "--max-size", str(self.max_size),
-            "--max-fps", str(self.max_fps),
-            "--video-codec=h264",
-            "--record-format=mkv",
-            "--record", self._fifo_path,
-        ]
-        self._log.info("Starting scrcpy", max_size=self.max_size, max_fps=self.max_fps)
+        # A restarted session must never serve the previous session's
+        # last frame as live while the new stream warms up.
+        with self._latest_lock:
+            self._latest_frame = None
+            self._latest_frame_at = 0.0
+        cmd = self.build_command(binary, self._fifo_path)
+        eff = self.effective_tier()
+        if self.tier is CaptureTier.PROGRAM and not eff["meets_1080p60"]:
+            self._log.warning(
+                "program scrcpy tier capped below 1080p60", **eff)
+        self._log.info("Starting scrcpy", **eff)
 
         # Start the reader thread first so scrcpy never blocks on the FIFO.
         self._stop_event.clear()
@@ -145,6 +212,9 @@ class ScrcpyCapture:
     def stop(self) -> None:
         """Stop the session and clean up. Safe to call multiple times."""
         self._stop_event.set()
+        with self._latest_lock:
+            self._latest_frame = None
+            self._latest_frame_at = 0.0
 
         if self._process is not None:
             try:
@@ -189,7 +259,19 @@ class ScrcpyCapture:
             return None  # dead process: no stale frame as live
         with self._latest_lock:
             frame = self._latest_frame
-            return None if frame is None else frame.copy()
+            if frame is None:
+                return None
+            # Wedged stream, process still alive: a frame older than
+            # stale_after_s is not live, however healthy scrcpy looks.
+            # (getattr: __new__-constructed test doubles may lack it.)
+            frame_at = getattr(self, "_latest_frame_at", None)
+            if frame_at is not None and (
+                frame_at <= 0
+                or time.monotonic() - frame_at
+                > getattr(self, "stale_after_s", 5.0)
+            ):
+                return None
+            return frame.copy()
 
     @property
     def frames_read(self) -> int:
@@ -223,6 +305,7 @@ class ScrcpyCapture:
                     continue
                 with self._latest_lock:
                     self._latest_frame = frame
+                    self._latest_frame_at = time.monotonic()
                 self._frames_read += 1
         except Exception as exc:  # never kill the process on decode errors
             self._log.error("scrcpy reader error", error=scrub_db_error_text(exc))

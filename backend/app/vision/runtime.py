@@ -33,8 +33,9 @@ Phase 21 CV wiring notes:
   output in this build -- see Phase 21 report): vehicle_detector and
   player_tracker (need ultralytics, not installed; COCO classes cannot
   identify BGMI vehicles/players), weapon_detector and knock_detector
-  and the legacy alive_counter (need PaddleOCR, not installed, and
-  duplicate the live Tesseract kill-feed / alive-count readers).
+  and the legacy alive_counter (duplicate the live Tesseract
+  kill-feed / alive-count readers; Phase 46 moved them onto
+  select_ocr_engine, but they stay unwired for that duplication).
 
 Honest-degradation guarantees (inherited from W1/W2/W3, preserved here):
 - No feed (no device, capture backend "none", dropped frames) -> the loop
@@ -61,7 +62,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import structlog
 
-from .capture.config import CaptureConfig, load_capture_config
+from .capture.config import CaptureConfig, CaptureTier, load_capture_config
 from .capture.frame_grabber import (
     CapturedFrame,
     FrameGrabber,
@@ -424,10 +425,21 @@ class VisionCaptureService:
             scrcpy_path=self.config.scrcpy_path,
             scrcpy_max_size=self.config.scrcpy_max_size,
             scrcpy_max_fps=self.config.scrcpy_max_fps,
+            # Phase 46: forward the rest of the analysis-tier knobs.
+            # This single-feed pipeline is an ANALYSIS consumer (the
+            # program feed is the multi-device manager's on-air slot),
+            # so it takes the analysis profile whole — bitrate and
+            # turn-screen-off used to fall back to StreamConfig
+            # defaults, silently ignoring the operator's env config.
+            scrcpy_video_bit_rate=self.config.scrcpy_video_bit_rate,
+            scrcpy_turn_screen_off=self.config.scrcpy_turn_screen_off,
+            capture_tier=CaptureTier.ANALYSIS.value,
             reconnect_attempts=self.config.max_reconnect_attempts,
             reconnect_delay=self.config.reconnect_delay_s,
             feed_timeout_s=self.config.feed_timeout_s,
         )
+        cfg.apply_tier_profile(
+            self.config.tier_profile(CaptureTier.ANALYSIS))
         self._grabber.add_source(cfg)
         self._source_added = True
         return True

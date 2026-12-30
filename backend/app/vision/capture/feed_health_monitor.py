@@ -61,9 +61,17 @@ class FeedHealth:
     last_error_time: float = 0.0
     
     # Timing
+    registered_at: float = field(default_factory=time.time)
     last_frame_time: float = 0.0
     last_health_check: float = field(default_factory=time.time)
     uptime_seconds: float = 0.0
+    # Phase 46: per-minute counters roll over on a real 60s window,
+    # not on every update_health() call (the grabber calls it per
+    # frame, which wiped drop/artifact counts before they could
+    # ever affect the score).
+    window_started_at: float = field(default_factory=time.time)
+    errors_last_minute: int = 0
+    last_alert_at: float = 0.0
     
     def get_status_color(self) -> str:
         """Get color code for status"""
@@ -120,18 +128,23 @@ class FeedHealthMonitor:
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     
     def register_feed(self, source_id: str, expected_fps: float = 30.0) -> FeedHealth:
-        """Register a new feed for monitoring"""
-        
+        """Register a feed for monitoring (idempotent).
+
+        Re-registering an existing feed updates expected_fps only;
+        wiping counters/history on every re-register hid exactly the
+        degradation this monitor exists to surface.
+        """
+        existing = self.feeds.get(source_id)
+        if existing is not None:
+            existing.expected_fps = expected_fps
+            return existing
         health = FeedHealth(
             source_id=source_id,
             expected_fps=expected_fps,
         )
-        
         self.feeds[source_id] = health
         self.frame_times[source_id] = deque(maxlen=100)
-        
         self._log.info(f"Feed registered: {source_id}")
-        
         return health
     
     def unregister_feed(self, source_id: str) -> bool:
@@ -148,7 +161,7 @@ class FeedHealthMonitor:
         if source_id not in self.feeds:
             return
         
-        ts = timestamp or time.time()
+        ts = time.time() if timestamp is None else timestamp
         self.frame_times[source_id].append(ts)
         
         health = self.feeds[source_id]
@@ -184,72 +197,93 @@ class FeedHealthMonitor:
             if latency_ms > health.avg_latency_ms * 3:
                 health.latency_spikes += 1
     
-    def record_error(self, source_id: str, error: str) -> None:
-        """Record a feed error"""
+    def record_error(
+        self, source_id: str, error: str, now: Optional[float] = None
+    ) -> None:
+        """Record a feed error (total + per-minute window count)."""
         if source_id in self.feeds:
             health = self.feeds[source_id]
             health.last_error = scrub_db_error_text(error)[:300]
-            health.last_error_time = time.time()
+            health.last_error_time = time.time() if now is None else now
             health.reconnect_count += 1
+            health.errors_last_minute += 1
     
-    def update_health(self, source_id: str) -> FeedHealth:
-        """Update health assessment for a feed"""
-        
+    def _roll_window(self, health: FeedHealth, now: float) -> None:
+        """Reset per-minute counters only when the minute rolls."""
+        if now - health.window_started_at >= 60.0:
+            health.frame_drops_last_minute = 0
+            health.artifact_count = 0
+            health.errors_last_minute = 0
+            health.window_started_at = now
+
+    def update_health(
+        self, source_id: str, now: Optional[float] = None
+    ) -> Optional[FeedHealth]:
+        """Update health assessment for a feed (now injectable)."""
         health = self.feeds.get(source_id)
         if not health:
             return None
-        
-        health.last_health_check = time.time()
-        
-        # Calculate actual FPS
-        frame_times = list(self.frame_times.get(source_id, []))
-        
-        if len(frame_times) >= 2:
-            time_span = frame_times[-1] - frame_times[0]
-            if time_span > 0:
-                health.actual_fps = (len(frame_times) - 1) / time_span
-        
-        # Check if feed is alive
-        time_since_last_frame = time.time() - health.last_frame_time
-        if time_since_last_frame > self.thresholds["frame_timeout_seconds"]:
+        now = time.time() if now is None else now
+        health.last_health_check = now
+        health.uptime_seconds = max(0.0, now - health.registered_at)
+        self._roll_window(health, now)
+
+        # Actual FPS over a trailing window ending NOW, so it decays
+        # when frames stop instead of freezing at the last good rate
+        # computed from the retained deque.
+        window = float(self.thresholds["frame_timeout_seconds"])
+        recent = [t for t in self.frame_times.get(source_id, [])
+                  if now - window <= t <= now]
+        if len(recent) >= 2:
+            span = max(recent[-1] - recent[0], 1e-9)
+            # Rate over the observed span, discounted by silence
+            # since the last frame within the window.
+            silence = max(0.0, now - recent[-1])
+            health.actual_fps = (len(recent) - 1) / (span + silence)
+            intervals = [b - a for a, b in zip(recent, recent[1:])]
+            mean_iv = sum(intervals) / len(intervals)
+            if mean_iv > 0:
+                variance = sum((iv - mean_iv) ** 2 for iv in intervals) / len(intervals)
+                cv = (variance ** 0.5) / mean_iv
+                health.fps_stability = max(0.0, min(100.0, 100.0 * (1.0 - cv)))
+        elif len(recent) == 1:
+            health.actual_fps = 1.0 / window
+        else:
+            health.actual_fps = 0.0
+
+        # Offline only after a full timeout with no frame, measured
+        # from registration for a feed that has not framed yet -- a
+        # just-registered feed is CONNECTING, not OFFLINE.
+        reference = health.last_frame_time or health.registered_at
+        if now - reference > self.thresholds["frame_timeout_seconds"]:
             health.status = HealthStatus.OFFLINE
             health.health_score = 0
             return health
-        
-        # Calculate health score
+
         score = 100.0
-        
-        # FPS check
-        if health.actual_fps < self.thresholds["min_acceptable_fps"]:
-            score -= 30
-        elif health.actual_fps < health.expected_fps * 0.7:
-            score -= 15
-        elif health.actual_fps < health.expected_fps * 0.9:
-            score -= 5
-        
-        # Latency check
+        if health.last_frame_time > 0:
+            if health.actual_fps < self.thresholds["min_acceptable_fps"]:
+                score -= 30
+            elif health.actual_fps < health.expected_fps * 0.7:
+                score -= 15
+            elif health.actual_fps < health.expected_fps * 0.9:
+                score -= 5
         if health.avg_latency_ms > self.thresholds["max_acceptable_latency_ms"]:
             score -= 25
         elif health.avg_latency_ms > 200:
             score -= 10
-        
-        # Frame drops
         if health.frame_drops_last_minute > 30:
             score -= 25
         elif health.frame_drops_last_minute > 10:
             score -= 10
-        
-        # Artifacts
         if health.artifact_count > self.thresholds["artifact_threshold_per_minute"]:
             score -= 15
-        
-        # Reconnects
-        if health.reconnect_count > self.thresholds["max_reconnect_before_alert"]:
+        # Recent reconnects only: a feed that recovered an hour ago
+        # must not carry a permanent score penalty.
+        if health.errors_last_minute > self.thresholds["max_reconnect_before_alert"]:
             score -= 20
-        
+
         health.health_score = max(0, score)
-        
-        # Determine status
         if score >= 90:
             health.status = HealthStatus.EXCELLENT
         elif score >= 70:
@@ -260,19 +294,19 @@ class FeedHealthMonitor:
             health.status = HealthStatus.POOR
         else:
             health.status = HealthStatus.CRITICAL
-        
-        # Reset per-minute counters
-        health.frame_drops_last_minute = 0
-        health.artifact_count = 0
-        
-        # Check for alerts
+
         if health.status in [HealthStatus.POOR, HealthStatus.CRITICAL]:
-            self._add_alert(source_id, health)
-        
+            self._add_alert(source_id, health, now=now)
         return health
-    
-    def _add_alert(self, source_id: str, health: FeedHealth) -> None:
-        """Add a health alert"""
+
+    def _add_alert(
+        self, source_id: str, health: FeedHealth, now: Optional[float] = None
+    ) -> None:
+        """Add a health alert (throttled: update runs per frame)."""
+        now = time.time() if now is None else now
+        if now - health.last_alert_at < 30.0:
+            return
+        health.last_alert_at = now
         alert = {
             "source_id": source_id,
             "status": health.status.value,
@@ -280,9 +314,9 @@ class FeedHealthMonitor:
             "actual_fps": round(health.actual_fps, 1),
             "latency_ms": round(health.avg_latency_ms, 1),
             "frame_drops": health.total_frame_drops,
-            "timestamp": time.time(),
+            "timestamp": now,
         }
-        
+
         self.alerts.append(alert)
         
         self._log.warning(
@@ -301,12 +335,15 @@ class FeedHealthMonitor:
     # QUERIES
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     
-    def get_feed_health(self, source_id: str) -> Optional[Dict[str, Any]]:
+    def get_feed_health(
+        self, source_id: str, now: Optional[float] = None
+    ) -> Optional[Dict[str, Any]]:
         """Get health report for a specific feed"""
         health = self.feeds.get(source_id)
         if not health:
             return None
-        
+        now = time.time() if now is None else now
+
         return {
             "source_id": health.source_id,
             "status": health.status.value,
@@ -330,7 +367,10 @@ class FeedHealthMonitor:
             "connection": {
                 "reconnects": health.reconnect_count,
                 "last_error": health.last_error,
-                "last_frame_ago": round(time.time() - health.last_frame_time, 2),
+                "last_frame_ago": (
+                    round(now - health.last_frame_time, 2)
+                    if health.last_frame_time else None
+                ),
             },
             "status_color": health.get_status_color(),
         }

@@ -180,9 +180,17 @@ class HealingDetector(BaseDetector):
             for contour in contours:
                 x, y, bw, bh = cv2.boundingRect(contour)
                 
-                # Progress bar is wide and thin
+                # Progress bar is wide and thin. Size gates are
+                # resolution-relative (Phase 46 C): absolute bw>=20 /
+                # bh>=5 rejected the same relative bar at 360p (region
+                # height 18px, bar ~3px) and admitted relatively-tiny
+                # bright specks at 1080p. Fractions preserve the old
+                # gates at the ~160x40 region they were calibrated on,
+                # with quantization floors.
                 aspect_ratio = bw / max(1, bh)
-                if aspect_ratio < 3 or bh < 5 or bw < 20:
+                if (aspect_ratio < 3
+                        or bh < max(2.0, 0.125 * region.shape[0])
+                        or bw < max(4.0, 0.125 * region.shape[1])):
                     continue
                 
                 # Calculate progress (width relative to expected full width)

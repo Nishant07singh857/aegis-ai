@@ -1288,6 +1288,21 @@ class ObserverPilotService:
                 str(k) for k in (getattr(calibration, "calibrated_profiles", None) or set())
             }
             per_serial = getattr(calibration, "per_serial", None) or {}
+            devices = {
+                str(serial): {"calibrated": str(serial) in calibrated}
+                for serial in per_serial
+            }
+            # Phase 46 fixed-coordinate calibration: calibrated by
+            # construction, keyed by exact serial+resolution.
+            for serial, width, height in (
+                getattr(calibration, "device_points", None) or {}
+            ):
+                entry = devices.setdefault(str(serial), {"calibrated": True})
+                entry["calibrated"] = True
+                entry.setdefault("device_points", []).append(f"{width}x{height}")
+            for entry in devices.values():
+                if "device_points" in entry:
+                    entry["device_points"].sort()
             return {
                 "available": True,
                 "profiles": sorted(
@@ -1295,9 +1310,33 @@ class ObserverPilotService:
                 ),
                 "calibrated_profiles": sorted(calibrated),
                 "default_calibrated": "default" in calibrated,
-                "devices": {
-                    str(serial): {"calibrated": str(serial) in calibrated}
-                    for serial in per_serial
+                "devices": devices,
+                "tap_route_order": list(
+                    getattr(executor, "tap_route_order", ("adb",))
+                ),
+                "scrcpy_wired": getattr(executor, "scrcpy_tap", None) is not None,
+                "require_calibration": bool(
+                    getattr(executor, "require_calibration", False)
+                ),
+                # LOUD legacy flag (Phase 46 QA): True means the
+                # executor may tap the UNCALIBRATED built-in estimate
+                # (ADB-only default / explicit override). Never
+                # silent — see config.ExecutorConfig.
+                "uncalibrated_taps_allowed": bool(
+                    getattr(executor, "uncalibrated_taps_allowed", False)
+                ),
+                # Declared device display sizes (ADB coordinate
+                # scaling); serials absent here rely on the
+                # device_points implication / program frame, or the
+                # ADB route refuses (blocked_unknown_resolution).
+                "device_resolutions": {
+                    str(serial): f"{width}x{height}"
+                    for serial, (width, height) in sorted(
+                        (
+                            getattr(calibration, "device_resolutions", None)
+                            or {}
+                        ).items()
+                    )
                 },
             }
         return {"available": False, "devices": {}, "profiles": [],
@@ -1380,6 +1419,104 @@ def _spectated_reader():
     return _read
 
 
+#: Max age of a POV state the dead-player guard will trust. The
+#: monitor re-reads ~1 s; 5 s tolerates a few missed reads while a
+#: frozen feed (observed_at stops advancing) refuses quickly.
+_TARGET_STATUS_MAX_AGE_S = 5.0
+
+
+def _target_status_provider_for_monitor(monitor: Any):
+    """Phase 46 dead-player guard feed: fresh target status from the
+    monitor's latest POV state for the slot, re-read by the executor
+    immediately before every tap. None (no state / no such roster
+    index) refuses the tap — an unprovable-alive target is never
+    tapped. Identity need not be spectated-known: this reads the
+    TARGET card's status, which the team-bar reader supplies per
+    roster index regardless of who is spectated.
+
+    QA fix: "latest" is not "fresh" — a frozen feed serves its last
+    state forever (stale=True, original observed_at), so an ALIVE
+    read from an hour ago passed the guard. A state older than
+    ``_TARGET_STATUS_MAX_AGE_S`` is unprovable and refuses.
+
+    QA fix (source binding): the state must belong to the SAME feed
+    the tap targets. Lookup is by slot, so a slot->feed rebinding
+    (phone swapped, source renamed) could otherwise guard a tap
+    with another feed's ALIVE read. RE-QA: binding is exact, not
+    "differs when declared" — a real FeedPOVState always carries
+    ``source_id`` and ``slot_number``, so an empty/missing/mistyped
+    binding is unprovable and refuses. ``observed_at`` must be a
+    finite, non-future timestamp: a future/NaN stamp never ages
+    past the freshness window and would pass forever."""
+
+    def _status(slot_number: int, source_id: str, target_index: int):
+        state = None
+        pov_state = getattr(monitor, "pov_state", None)
+        if callable(pov_state):
+            try:
+                state = pov_state(int(slot_number))
+            except Exception:  # pragma: no cover - defensive
+                state = None
+        if state is None:
+            return None
+        state_source = getattr(state, "source_id", None)
+        if not source_id or not isinstance(state_source, str) \
+                or state_source != str(source_id):
+            return None  # unbound/another feed's state: unprovable
+        state_slot = getattr(state, "slot_number", None)
+        if not isinstance(state_slot, int) \
+                or isinstance(state_slot, bool) \
+                or state_slot != int(slot_number):
+            return None  # unbound/another slot's state: unprovable
+        observed_at = getattr(state, "observed_at", None)
+        if not isinstance(observed_at, (int, float)) \
+                or isinstance(observed_at, bool):
+            return None  # no usable timestamp: alive is unprovable
+        age = time.time() - float(observed_at)
+        if not (0.0 <= age <= _TARGET_STATUS_MAX_AGE_S):
+            # Stale/frozen, future-stamped, or NaN/inf (age NaN fails
+            # both comparisons): alive is unprovable.
+            return None
+        for player in getattr(state, "players", ()) or ():
+            if int(getattr(player, "roster_index", -1)) == int(target_index):
+                return getattr(player, "status", None)
+        return None
+
+    return _status
+
+
+def _scrcpy_tapper_from_env():
+    """Phase 46: scrcpy control tapper when endpoints are configured
+    (``AEGIS_SCRCPY_CONTROL_ENDPOINTS=serial=host:port,...``), else
+    None and the executor stays ADB-only exactly as before. The
+    endpoints must be already-forwarded scrcpy control sockets
+    (capture layer / operator owns server launch + forwarding);
+    live proof is scrim-gated — see scrcpy_control.py."""
+    import os
+
+    from .scrcpy_control import (
+        CONTROL_ENDPOINTS_ENV,
+        CONTROL_VARIANT_ENV,
+        VARIANT_CURRENT,
+        ScrcpyControlTapper,
+        SocketControlTransport,
+        parse_control_endpoints,
+    )
+
+    endpoints = parse_control_endpoints(os.getenv(CONTROL_ENDPOINTS_ENV, ""))
+    if not endpoints:
+        return None
+    variant = (os.getenv(CONTROL_VARIANT_ENV, "") or VARIANT_CURRENT).strip()
+    transport = SocketControlTransport(endpoints)
+    tapper = ScrcpyControlTapper(transport.send, variant=variant)
+    logger.info(
+        "pilot_scrcpy_control_wired",
+        serials=sorted(endpoints),
+        variant=variant,
+    )
+    return tapper
+
+
 def build_observer_pilot(
     monitor: Any,
     bus: Any = None,
@@ -1441,6 +1578,11 @@ def build_observer_pilot(
             device_resolver=resolver,
             frame_provider_for=_frame_provider_for_monitor(monitor),
             spectated_reader=_spectated_reader(),
+            # Phase 46: control-channel route when endpoints are
+            # configured (else ADB-only); dead-player guard re-read
+            # at tap time from the monitor's freshest POV state.
+            scrcpy_tap=_scrcpy_tapper_from_env(),
+            target_status_provider=_target_status_provider_for_monitor(monitor),
         )
     except Exception as exc:  # W3 unavailable: honest degrade
         logger.warning("pilot_executor_unavailable", error=scrub_db_error_text(exc)[:200])

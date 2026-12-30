@@ -24,10 +24,10 @@
 # =============================================================================
 set -euo pipefail
 
-WIDTH="${STREAM_WIDTH:-1280}"
-HEIGHT="${STREAM_HEIGHT:-720}"
+WIDTH="${STREAM_WIDTH:-1920}"
+HEIGHT="${STREAM_HEIGHT:-1080}"
 FPS="${STREAM_FPS:-30}"
-BITRATE="${VIDEO_BITRATE:-4500k}"
+BITRATE="${VIDEO_BITRATE:-8000k}"
 PRESET="${VIDEO_PRESET:-veryfast}"
 DIRECTOR_URL="${DIRECTOR_URL:-http://frontend:3000/broadcast/output?bg=brand}"
 DISPLAY_NUM=":99"
@@ -129,7 +129,7 @@ CHROME_PID=$!
 # Give the page time to boot its websocket feed and render the first frame.
 sleep 12
 
-# Normalize the bitrate to kilobits for -bufsize (accepts "4500k", "4500K", "6M").
+# Normalize the bitrate to kilobits for -bufsize (accepts "8000k", "8000K", "6M").
 RATE_NUM="${BITRATE%[kK]}"
 if [[ "${BITRATE}" == *[mM] ]]; then
   RATE_NUM="$(( ${BITRATE%[mM]} * 1000 ))"

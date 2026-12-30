@@ -311,11 +311,16 @@ class TemplateDigitEngine:
         contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL,
                                        cv2.CHAIN_APPROX_SIMPLE)
         h, w = binary.shape[:2]
+        # Resolution-relative gates (Phase 46 C): the old absolute
+        # area<25 / gap 2px / pad 3px were calibrated on the ~80px-high
+        # upscaled ROI; on a native 1080p ROI (h>80, no upscale) the
+        # same absolute area admitted relatively-tiny noise as glyphs.
+        unit = h / 80.0  # 1.0 at the calibration ROI height
         boxes = []
         for c in contours:
             x, y, bw, bh = cv2.boundingRect(c)
             area = bw * bh
-            if area < 25 or bh < h * 0.06:
+            if area < 25 * unit * unit or bh < h * 0.06:
                 continue
             if bw > w * 0.9 and bh > h * 0.9:
                 continue  # the whole ROI, not a glyph
@@ -326,7 +331,7 @@ class TemplateDigitEngine:
         boxes.sort(key=lambda b: b[0])
         merged: List[List[int]] = []
         for x, y, bw, bh in boxes:
-            if merged and x <= merged[-1][0] + merged[-1][2] + 2:
+            if merged and x <= merged[-1][0] + merged[-1][2] + max(1, round(2 * unit)):
                 mx, my, mw, mh = merged[-1]
                 x1, x2 = min(mx, x), max(mx + mw, x + bw)
                 y1, y2 = min(my, y), max(my + mh, y + bh)
@@ -335,7 +340,7 @@ class TemplateDigitEngine:
                 merged.append([x, y, bw, bh])
         glyphs = []
         for x, y, bw, bh in merged:
-            pad = 3
+            pad = max(1, round(3 * unit))
             x1, y1 = max(0, x - pad), max(0, y - pad)
             x2, y2 = min(w, x + bw + pad), min(h, y + bh + pad)
             glyphs.append(binary[y1:y2, x1:x2])
@@ -436,11 +441,28 @@ class TemplateDigitEngine:
 
 
 def select_ocr_engine(prefer: str = "tesseract") -> OCREngine:
-    """Pick the best available OCR engine; logs which one was chosen."""
-    tess = TesseractEngine()
-    if prefer == "tesseract" and tess.available:
-        logger.info("hud_ocr_engine", engine="tesseract")
-        return tess
+    """Pick the best available OCR engine; logs which one was chosen.
+
+    ``prefer="rapidocr"`` uses RapidOCR when the optional package is
+    installed and falls back to the current OCR (Tesseract, then digit
+    templates) when it is not. The default stays Tesseract until
+    RapidOCR is measured against it on labelled frames (Phase 46 C).
+    """
+    if prefer not in ("tesseract", "rapidocr", "template_digits"):
+        raise ValueError(f"unknown OCR engine preference: {prefer!r}")
+    if prefer == "rapidocr":
+        from .rapidocr_engine import RapidOCREngine
+        rapid = RapidOCREngine()
+        if rapid.available:
+            logger.info("hud_ocr_engine", engine="rapidocr")
+            return rapid
+        logger.warning("hud_ocr_engine", engine="fallback",
+                       reason="rapidocr not installed; using current OCR")
+    if prefer != "template_digits":
+        tess = TesseractEngine()
+        if tess.available:
+            logger.info("hud_ocr_engine", engine="tesseract")
+            return tess
     tmpl = TemplateDigitEngine()
     if tmpl.available:
         logger.warning("hud_ocr_engine",

@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from .hud import select_ocr_engine
 from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.zone")
@@ -76,8 +77,10 @@ class ZoneDetector(BaseDetector):
     Uses minimap analysis and HUD timer reading.
     """
     
-    def __init__(self):
+    def __init__(self, ocr=None):
         super().__init__(name="zone_detector")
+        self._ocr_engine = ocr
+        self._ocr_tried = ocr is not None
         
         # Zone display regions
         self.minimap_region = DetectionBox(
@@ -311,41 +314,53 @@ class ZoneDetector(BaseDetector):
         return None
     
     def _read_timer(self, region: np.ndarray) -> Optional[str]:
-        """Read zone timer using OCR"""
-        
+        """Read zone timer via the shared OCR engine."""
         try:
-            import cv2
-            if not hasattr(self, '_ocr'):
-                from paddleocr import PaddleOCR
-                self._ocr = PaddleOCR(
-                    use_angle_cls=False,
-                    lang='en',
-                    use_gpu=True,
-                    show_log=False,
-                )
-            
-            gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-            _, thresh = cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)
-            
-            results = self._ocr.ocr(thresh, cls=False)
-            
-            if results and results[0]:
-                for line in results[0]:
-                    if line and len(line) >= 2:
-                        text = line[1][0].strip()
-                        # Look for time pattern
-                        import re
-                        time_match = re.search(r'(\d{1,2}:\d{2})|(\d+)', text)
-                        if time_match:
-                            return time_match.group()
-            
-        except ImportError:
-            pass
+            read = self._ocr_read(region, "0123456789:")
+            if read is None:
+                return None
+            import re
+
+            time_match = re.search(r"(\d{1,2}:\d{2})|(\d+)", read[0].strip())
+            if time_match:
+                return time_match.group()
         except Exception as e:
             self._log.debug(f"Timer OCR error: {scrub_db_error_text(e)}")
-        
         return None
-    
+
+    def _get_engine(self):
+        """Lazily selected OCR engine (Phase 46 F).
+
+        Was: direct PaddleOCR instantiation (use_gpu=True) — paddleocr
+        is an optional ml-extra dep, absent from the production image,
+        so these readers always degraded to nothing. Now the shared
+        select_ocr_engine chain (RapidOCR if installed, else
+        Tesseract, else digit templates) with honest None when no
+        engine is available. ``ocr=`` injection is the test seam.
+        """
+        if self._ocr_engine is None and not self._ocr_tried:
+            self._ocr_tried = True
+            try:
+                self._ocr_engine = select_ocr_engine(prefer="rapidocr")
+            except Exception as e:  # no engine at all: honest UNKNOWN
+                self._log.warning(f"OCR engine unavailable: {scrub_db_error_text(e)}")
+        return self._ocr_engine
+
+    def _ocr_read(self, region, whitelist):
+        """(text, confidence) or None; zero confidence is UNKNOWN."""
+        engine = self._get_engine()
+        if engine is None or not getattr(engine, "available", False):
+            return None
+        if region is None or getattr(region, "size", 0) == 0:
+            return None
+        result = engine.read_text(region, whitelist)
+        if not result:
+            return None
+        text, confidence = result
+        if not text or not confidence or confidence <= 0:
+            return None
+        return text, float(confidence)
+
     def _determine_phase(self, radius: float) -> int:
         """Determine zone phase from radius"""
         for phase, expected_radius in self.zone_radii.items():

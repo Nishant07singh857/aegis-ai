@@ -93,26 +93,79 @@ Then you can unplug USB. Checklist:
 
 If `scrcpy` is installed on the server, the manager can use persistent
 H.264 streams instead of PNG polling — much kinder to USB bandwidth and
-CPU. Recommended flags (set on the `ScrcpyCapture` / manager config):
+CPU. Capture is **tiered** (Phase 46): only the on-air slot runs the
+program tier; the other 15 run the cheaper analysis tier. The manager
+applies/restarts these automatically on on-air switches — you set them
+only via env (`backend/.env.example`), never per phone:
 
 ```bash
-scrcpy --max-size 960 --max-fps 15 --no-audio \
-       --video-bit-rate 2M --no-window
+# Program tier (on-air slot only) — the 1080p60 target:
+#   scrcpy --max-size 1920 --max-fps 60 --video-bit-rate 16M --no-audio --no-window
+# Analysis tier (every other slot):
+#   scrcpy --max-size 960 --max-fps 15 --video-bit-rate 4M --no-audio --no-window
+export AEGIS_CAPTURE_BACKEND=scrcpy
+# AEGIS_PROGRAM_MAX_SIZE=1920  AEGIS_PROGRAM_MAX_FPS=60
+# AEGIS_ANALYSIS_MAX_SIZE=960  AEGIS_ANALYSIS_MAX_FPS=15
+# AEGIS_SCRCPY_TURN_SCREEN_OFF=1   # optional: battery/heat once proven
 ```
 
-- `--max-size 960`: 960px on the long edge is plenty for thumbnails and
-  kill-feed OCR; halves the decode cost.
-- `--max-fps 15`: spectator feeds do not need 60 fps; 15 fps is smooth
-  enough for the director wall and keeps 16 decoders affordable on CPU.
+- Program `1920/60 @ 16 Mbps`: full 1080p60 for the one feed viewers
+  see. Capping it below 1920/60 via env is honoured but reported
+  (`meets_1080p60: false` in `GET /api/v1/video/status`), never silent.
+- Analysis `960/15 @ 4 Mbps`: plenty for thumbnails and kill-feed OCR;
+  keeps 15 background decoders affordable on CPU. (The legacy
+  `AEGIS_SCRCPY_MAX_SIZE/MAX_FPS` vars alias this tier only.)
 - `--no-audio`: no audio forwarding — saves bandwidth and avoids 16
   phantom audio devices.
-- `--video-bit-rate 2M`: ~2 Mbps per phone ≈ 32 Mbps total — fits one
-  USB 3.0 hub comfortably.
 - `--no-window`: headless on the server (the director watches the web UI,
   not 16 scrcpy windows).
+- `--turn-screen-off` (env opt-in, default off): phone screen dark
+  while mirroring continues — enable for battery/heat after the feed
+  is proven; keep it off during setup so the spotter can see the phone.
 
-Per-phone CPU decode cost on the server is roughly one thread at 960p15 —
-budget accordingly (§6).
+Per-phone CPU decode cost is roughly one thread at 960p15 for analysis
+slots, plus one 1080p60 decode for the program slot — budget
+accordingly (§6).
+
+### 4b. Tap calibration file (`device_resolutions` / `device_points`)
+
+The observer pilot's player-switch taps need per-phone calibration.
+Point `AEGIS_POV_CALIBRATION_PATH` at a JSON file like:
+
+```json
+{
+  "device_resolutions": {
+    "<adb-serial>": "2400x1080"
+  },
+  "device_points": {
+    "<adb-serial>": {
+      "2400x1080": [[120, 950], [290, 950], [460, 950], [630, 950]]
+    }
+  },
+  "calibrated_profiles": ["<adb-serial>"]
+}
+```
+
+- `device_resolutions` declares each phone's **real display size**
+  (`"<adb-serial>": "WxH"`, or `[W, H]`). The ADB tap route sends
+  absolute device pixels, so a tap measured on a capture frame
+  (analysis tier is 960 wide; even the program tier caps at
+  `--max-size 1920`) must be scaled to the display size first —
+  a capture frame is **not** proof of the device size. When the
+  device resolution is unknown and the frame is not provably
+  device-size, the ADB route refuses rather than tapping
+  frame-grid coordinates on the wrong grid. The scrcpy control
+  route needs no entry here (the server rescales), but declaring
+  it keeps the ADB fallback honest.
+- `device_points` are fixed player-button pixels measured on that
+  exact phone at that exact resolution, in roster order. They are
+  never reused at a different resolution. A serial with
+  `device_points` at exactly one resolution implies that
+  resolution as its device size, but declaring
+  `device_resolutions` explicitly is still recommended.
+- Measure both on the real rig during the dry run (§5): read the
+  display size with `adb -s <serial> shell wm size`, and tap-test
+  each roster point before trusting auto-switching live.
 
 ---
 
@@ -176,8 +229,10 @@ serials only, and an emulator is just another serial.
   per feed on CPU-only (Phase 14 measurement) — the **director wall is
   fine** (thumbnails refresh every ~2 s), but do NOT expect 16 smooth
   30 fps video streams from this backend.
-- `scrcpy` backend: ~16 H.264 decoders at 960p15 — comfortable on a
-  modern 8-core CPU, heavy on a 4-core laptop.
+- `scrcpy` backend: 15 H.264 decoders at 960p15 (analysis) + 1 at
+  1080p60 (program) — comfortable on a modern 8-core CPU, heavy on a
+  4-core laptop. The broadcast encode on top defaults to 1080p30
+  (docs/STREAMING.md §3).
 - RAM: ~100–200 MB per feed buffer worst case → 16 GB is comfortable.
 - Disk: capture itself stores nothing (frames are in-memory ring
   buffers); only enable recording if you have TBs free.

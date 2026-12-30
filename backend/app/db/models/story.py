@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import DateTime, Float, ForeignKey, String, Text
@@ -37,7 +37,7 @@ class Story(Base):
     status: Mapped[str] = mapped_column(String(32), default="generated", nullable=False)
     triggered_by: Mapped[Optional[str]] = mapped_column(String(100))
 
-    generated_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    generated_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     triggered_at_utc: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
@@ -57,4 +57,4 @@ class StorySetting(Base):
     template: Mapped[str] = mapped_column(String(128), nullable=False)
     animation_style: Mapped[str] = mapped_column(String(128), nullable=False)
 
-    updated_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

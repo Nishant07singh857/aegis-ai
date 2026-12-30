@@ -39,7 +39,12 @@ from app.api.deps import (
 )
 from app.api.http_errors import internal_error_detail
 from app.db.session import get_db
-from app.services.feed_adapter import FeedEventType, NormalizedEvent, feed_service
+from app.services.feed_adapter import (
+    FeedEventType,
+    IngestConflictError,
+    NormalizedEvent,
+    feed_service,
+)
 
 router = APIRouter(prefix="/feed", tags=["Feed"])
 
@@ -167,15 +172,49 @@ async def ingest_events(
             ),
         )
     event_ids: List[str] = []
-    for event in body.events:
+    for index, event in enumerate(body.events):
         try:
             event_ids.append(await adapter.ingest(event))
+        except IngestConflictError:
+            # Phase 46 QA: same client event_id, different payload.
+            # 409 (not 503): retrying unchanged will conflict again;
+            # the client must use a new event_id for the new event.
+            # Events before failed_index ARE published (ids returned);
+            # a same-payload retry of those stays idempotent.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": (
+                        f"event_id {event.event_id!r} was already "
+                        "ingested with a different payload; this event "
+                        "was NOT ingested. Use a new event_id for a "
+                        "different event."
+                    ),
+                    "ingested": len(event_ids),
+                    "event_ids": event_ids,
+                    "failed_index": index,
+                    "failed_event_id": event.event_id,
+                },
+            )
         except RuntimeError as e:
+            # Phase 46: partial failure contract — events before
+            # ``failed_index`` ARE published; returning their ids lets
+            # the client retry only the remainder instead of
+            # re-ingesting the whole batch (duplicates). Ingest is
+            # also idempotent per client event_id (feed_adapter/base),
+            # so even a blind full-batch retry cannot duplicate.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=internal_error_detail(
-                    e, fallback="Feed ingest unavailable.", context="feed ingest"
-                ),
+                detail={
+                    "message": internal_error_detail(
+                        e, fallback="Feed ingest unavailable.",
+                        context="feed ingest",
+                    ),
+                    "ingested": len(event_ids),
+                    "event_ids": event_ids,
+                    "failed_index": index,
+                    "failed_event_id": event.event_id,
+                },
             )
     return IngestResponse(ingested=len(event_ids), event_ids=event_ids)
 

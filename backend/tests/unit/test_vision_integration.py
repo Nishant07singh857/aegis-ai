@@ -341,7 +341,7 @@ class TestVisionCaptureService:
         dropped by the min_confidence gate). With the blur removed the
         production tesseract path reads clean HUD text."""
         if not TesseractEngine().available:
-            pytest.skip("tesseract binary not installed")
+            pytest.skip("pytesseract/tesseract unavailable: ocr_available() needs BOTH the pytesseract package (declared in pyproject Phase 46 F; not installed in this venv) and the tesseract binary")
         reader = AliveCountReader()  # default engine selection
         assert reader.ocr.name == "tesseract"
         read = reader.read(frame_with_alive("87"))

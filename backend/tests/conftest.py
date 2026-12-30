@@ -22,7 +22,7 @@ from typing import List
 from unittest.mock import Mock, AsyncMock
 import structlog
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 # Configure test logging
 structlog.configure(
@@ -43,14 +43,11 @@ logger = structlog.get_logger("aegis.tests")
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # ASYNC SUPPORT
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create an event loop for the test session"""
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
-
+# Phase 46: the session-scoped ``event_loop`` fixture override was
+# removed — no test requested it (grep-proven), pytest-asyncio
+# deprecates redefining it, and asyncio_mode=auto +
+# asyncio_default_fixture_loop_scope=function (tests/pytest.ini)
+# already govern loop creation.
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # DATABASE FIXTURES
@@ -322,8 +319,8 @@ async def test_tournament(db_session):
         slug="test-tournament",
         description="Test tournament for unit tests",
         status=TournamentStatus.DRAFT,
-        start_date=datetime.utcnow(),
-        end_date=datetime.utcnow() + timedelta(days=3),
+        start_date=datetime.now(timezone.utc).replace(tzinfo=None),
+        end_date=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=3),
         points_per_kill=1,
         organizer="Test Org",
         is_public=True,
@@ -386,7 +383,7 @@ async def test_match(db_session, test_tournament):
         match_number=1,
         map_name=MatchMap.ERANGEL,
         status=MatchStatus.SCHEDULED,
-        scheduled_time=datetime.utcnow(),
+        scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     
     db_session.add(match)

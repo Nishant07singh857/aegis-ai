@@ -1,0 +1,14 @@
+# BuildKit reads <dockerfile>.dockerignore next to the Dockerfile.
+# Builds use the REPO ROOT as context
+# (docker build -f infrastructure/docker/Dockerfile.streamer .);
+# the image COPYs only infrastructure/docker/streamer-entrypoint.sh,
+# so keep the heavy trees out of the context. Root-relative patterns.
+.git
+frontend/node_modules
+frontend/.next
+frontend/out
+backend/models
+backend/tests
+backend/**/__pycache__
+backend/.env
+backend/.env.*

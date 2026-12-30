@@ -90,7 +90,12 @@ def _assert_no_secrets(text: str) -> None:
 #   * a dict/list/tuple/set of allowed shapes (dict values may also
 #     be a structured ``exc.<attr>`` field other than ``args`` —
 #     e.g. replay's ``exc.gate`` dict of booleans/blocked-by names,
-#     operator-facing by design; the message beside it is scrubbed);
+#     operator-facing by design; the message beside it is scrubbed;
+#     Phase 46 F: or a provably non-text structured field — ``len()``
+#     of a non-tainted value, an ``enumerate`` index, or an own-id
+#     ``<obj>.event_id``/``*_id`` attribute of a non-tainted object,
+#     e.g. the feed-ingest partial-failure 503 returning the ids the
+#     client itself supplied so it can retry only the remainder);
 #   * an f-string / ``+`` concatenation / conditional of allowed
 #     shapes, provided no exception-tainted name appears in it and
 #     it contains no str()/repr()/format()/.get("error")-style call
@@ -136,6 +141,7 @@ class _Scope:
         self.parent = parent
         self.assignments: dict[str, list[ast.AST | None]] = {}
         self.except_names: set[str] = set()
+        self.enumerate_index_names: set[str] = set()
         self.calls: list[ast.Call] = []
         for stmt in body:
             self._collect(stmt)
@@ -177,6 +183,16 @@ class _Scope:
             self._bind(node.target, node.value)
         elif isinstance(node, (ast.For, ast.AsyncFor)):
             self._bind(node.target, None)
+            # ``for index, item in enumerate(...)``: index is an int
+            # the interpreter produced, never exception/client text.
+            if (
+                isinstance(node.target, (ast.Tuple, ast.List))
+                and node.target.elts
+                and isinstance(node.target.elts[0], ast.Name)
+                and isinstance(node.iter, ast.Call)
+                and _call_name(node.iter) == "enumerate"
+            ):
+                self.enumerate_index_names.add(node.target.elts[0].id)
         elif isinstance(node, ast.withitem) and node.optional_vars is not None:
             self._bind(node.optional_vars, None)
         elif isinstance(node, ast.NamedExpr):
@@ -197,6 +213,11 @@ class _Scope:
         if name in self.tainted:
             return True
         return self.parent is not None and self.parent.is_tainted(name)
+
+    def is_enumerate_index(self, name: str) -> bool:
+        if name in self.enumerate_index_names:
+            return True
+        return self.parent is not None and self.parent.is_enumerate_index(name)
 
     def tainted_names(self) -> set[str]:
         names = set(self.tainted)
@@ -230,6 +251,43 @@ def _constantish(node: ast.AST) -> bool:
     return False
 
 
+def _structured_safe(node: ast.AST, scope: _Scope) -> bool:
+    """Dict value that provably cannot carry exception text (46 F).
+
+    ``len(<non-tainted>)`` is an int; an enumerate index is an int;
+    ``<non-tainted>.event_id``/``*_id`` is an own-id echo (the same
+    principle that already allows f"Unknown flag {flag_id!r}.").
+    ``result.error`` and ``len(str(exc))`` stay
+    banned — see the synthetic controls below.
+    """
+    if isinstance(node, ast.Call) and _call_name(node) == "len":
+        return (
+            len(node.args) == 1
+            and not node.keywords
+            and _text_safe(node.args[0], scope)
+        )
+    if isinstance(node, ast.Name):
+        # QA fix: an enumerate index that is REASSIGNED anywhere in
+        # the scope (index = secret) is no longer provably an int.
+        values = scope.lookup(node.id)
+        return (
+            scope.is_enumerate_index(node.id)
+            and not scope.is_tainted(node.id)
+            and bool(values)
+            and all(value is None for value in values)
+        )
+    if isinstance(node, ast.Attribute):
+        # QA fix: only the client-supplied event_id echo is allowed;
+        # an arbitrary *_id attribute (result.secret_id) proves
+        # nothing about its contents.
+        return (
+            node.attr == "event_id"
+            and isinstance(node.value, ast.Name)
+            and not scope.is_tainted(node.value.id)
+        )
+    return False
+
+
 def _allowed(node: ast.AST, scope: _Scope, seen: frozenset[str] = frozenset()) -> bool:
     if isinstance(node, ast.Constant):
         return True
@@ -256,6 +314,7 @@ def _allowed(node: ast.AST, scope: _Scope, seen: frozenset[str] = frozenset()) -
             isinstance(key, ast.Constant)
             and (
                 _allowed(value, scope, seen)
+                or _structured_safe(value, scope)
                 or (
                     # Structured domain field (replay exc.gate), not
                     # exception text; exc.args stays banned.
@@ -397,6 +456,12 @@ _BANNED_SOURCES = [
     "    raise HTTPException(status_code=422, detail='bad: %s' % exc)\n",
     "try:\n    pass\nexcept ValueError as exc:\n"
     "    raise HTTPException(status_code=422, detail='bad: {}'.format(exc))\n",
+    # structured dict fields that DO carry text stay banned (46 F)
+    "raise HTTPException(status_code=503, detail={'m': result.error})\n",
+    "try:\n    pass\nexcept ValueError as exc:\n"
+    "    raise HTTPException(status_code=503, detail={'n': len(str(exc))})\n",
+    "def f(index):\n"
+    "    raise HTTPException(status_code=503, detail={'i': index})\n",
     # helper with a tainted fallback still leaks
     "try:\n    pass\nexcept ValueError as exc:\n"
     "    raise HTTPException(status_code=422, "
@@ -432,6 +497,16 @@ _ALLOWED_SOURCES = [
     "        code = 409 if 'already' in message else 422\n"
     "        raise HTTPException(status_code=code, "
     "detail=client_error_detail(exc, fallback='Invalid.'))\n",
+    # Phase 46 F partial-failure shape: scrubbed message + len() +
+    # own event_ids list + enumerate index + client-supplied event_id
+    "def f(events):\n    event_ids = []\n"
+    "    for index, event in enumerate(events):\n"
+    "        try:\n            pass\n"
+    "        except RuntimeError as e:\n"
+    "            raise HTTPException(status_code=503, detail={"
+    "'message': internal_error_detail(e, fallback='Down.', context='ingest'), "
+    "'ingested': len(event_ids), 'event_ids': event_ids, "
+    "'failed_index': index, 'failed_event_id': event.event_id})\n",
     # conditional constants, f-string + join, join inside f-string
     "raise HTTPException(status_code=401, "
     "detail='A.' if configured() else 'B.')\n",

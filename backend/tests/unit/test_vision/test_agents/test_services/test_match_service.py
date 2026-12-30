@@ -7,7 +7,7 @@ team participation, and match result recording.
 
 import pytest
 from unittest.mock import AsyncMock, Mock
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from app.services.match_service import MatchService
@@ -66,7 +66,7 @@ class TestMatchService:
             # sets it dynamically when a caller passes one).
             map_name=MatchMap.ERANGEL,
             status=MatchStatus.SCHEDULED,
-            scheduled_time=datetime.utcnow() + timedelta(hours=2),
+            scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2),
         )
     
     @pytest.fixture
@@ -100,7 +100,7 @@ class TestMatchService:
         match = await service.create_match(
             tournament_id=sample_tournament.id,
             map_name=MatchMap.ERANGEL,
-            scheduled_time=datetime.utcnow() + timedelta(hours=2),
+            scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2),
         )
         
         assert match is not None
@@ -127,7 +127,7 @@ class TestMatchService:
         match = await service.create_match(
             tournament_id=sample_tournament.id,
             map_name=MatchMap.ERANGEL,
-            scheduled_time=datetime.utcnow() + timedelta(hours=2),
+            scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2),
             custom_room_id="ROOM123",
             custom_room_password="pass123",
         )
@@ -154,7 +154,7 @@ class TestMatchService:
         match = await service.create_match(
             tournament_id=sample_tournament.id,
             map_name=MatchMap.MIRAMAR,
-            scheduled_time=datetime.utcnow() + timedelta(hours=3),
+            scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=3),
         )
         
         assert match.match_number == 6
@@ -170,7 +170,7 @@ class TestMatchService:
             await service.create_match(
                 tournament_id="non_existent",
                 map_name=MatchMap.ERANGEL,
-                scheduled_time=datetime.utcnow(),
+                scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None),
             )
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -256,7 +256,7 @@ class TestMatchService:
     async def test_end_match(self, service, mock_session, sample_match):
         """Test ending a match"""
         sample_match.status = MatchStatus.LIVE
-        sample_match.actual_start_time = datetime.utcnow() - timedelta(minutes=25)
+        sample_match.actual_start_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=25)
         
         mock_result = AsyncMock()
         mock_result.scalar_one_or_none = Mock(return_value=sample_match)
@@ -634,23 +634,23 @@ class TestMatchService:
     async def test_validate_match_schedule(self, service, mock_session, sample_tournament):
         """Test match scheduling validation"""
         # Try to schedule match before tournament start
-        sample_tournament.start_date = datetime.utcnow() + timedelta(days=7)
+        sample_tournament.start_date = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=7)
         
         with pytest.raises(ValueError):
             await service.validate_match_schedule(
                 tournament=sample_tournament,
-                scheduled_time=datetime.utcnow(),  # Before tournament starts
+                scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None),  # Before tournament starts
             )
     
     @pytest.mark.asyncio
     async def test_validate_match_schedule_overlap(self, service, mock_session, sample_tournament):
         """Test match overlap validation"""
-        sample_tournament.start_date = datetime.utcnow() - timedelta(days=1)
-        sample_tournament.end_date = datetime.utcnow() + timedelta(days=3)
+        sample_tournament.start_date = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+        sample_tournament.end_date = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=3)
         
         # Should be valid
         await service.validate_match_schedule(
             tournament=sample_tournament,
-            scheduled_time=datetime.utcnow() + timedelta(hours=2),
+            scheduled_time=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=2),
         )
         # No exception raised: the schedule is valid (nothing to assert).

@@ -11,13 +11,14 @@ spotter backup).
 ## Status — honest, not "complete"
 
 The code base is large and the backend test suite is green
-(Phase 44: 3288 passed / 0 failed / 17 skipped; counts in
-`docs/PROJECT_INVENTORY.md`), and the killfeed entry model
+(current counts live in `docs/PROJECT_INVENTORY.md` and the latest
+`docs/PHASE*_FINAL_LEDGER.md` — they are not duplicated here, so this
+file cannot go stale against them), and the killfeed entry model
 (RF-DETR, single class `killfeed_entry`) is integrated behind
 `VISION_MODEL_PATH` (see `docs/VISION_MODEL.md`). It is **not yet
 proven live**: no practice scrim with real phone feeds has been run,
-720p vision re-measurement is pending, and no real RTMP push has
-been demonstrated from the dev environment. Do not read this README
+1080p vision re-measurement is pending (720p is fallback only), and
+no real RTMP push has been demonstrated from the dev environment. Do not read this README
 as a claim that a live show has been produced end-to-end.
 
 ## Layout

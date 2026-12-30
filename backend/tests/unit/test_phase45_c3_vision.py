@@ -412,13 +412,17 @@ def test_alive_counter_rejects_implausible_and_invents_no_teams():
     from app.vision.detectors.alive_counter import AliveCounter
     det = AliveCounter()
     class FakeOCR:
+        # Phase 46 F: shared OCREngine contract, not PaddleOCR shape.
+        name = "fake"
+        available = True
         def __init__(self, text): self.text = text
-        def ocr(self, img, cls=False):
-            return [[[[[0, 0], [1, 0], [1, 1], [0, 1]], (self.text, 0.9)]]]
+        def read_text(self, roi, whitelist):
+            return self.text, 0.9
     region = np.zeros((40, 120, 3), dtype=np.uint8)
-    det._ocr = FakeOCR("999")
+    det._ocr_engine = FakeOCR("999")
+    det._ocr_tried = True
     assert det._read_counter(region, 0, 0) is None
-    det._ocr = FakeOCR("64")
+    det._ocr_engine = FakeOCR("64")
     info = det._read_counter(region, 0, 0)
     assert info is not None and info.players_remaining == 64
     assert info.teams_remaining == 0  # unknown, not players//4 invented

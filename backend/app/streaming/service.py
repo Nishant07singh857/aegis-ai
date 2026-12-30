@@ -13,7 +13,7 @@ proving a real RTMP push on the rig.
 
 Pipeline (all binaries must exist on the host / streamer container):
 
-    Xvfb  →  virtual display (e.g. :99 @ 1280x720)
+    Xvfb  →  virtual display (e.g. :99 @ 1920x1080)
     Chromium (headed, under Xvfb — headed renders the full compositor stack
               reliably; headless modes are not used here) pointed at the
               director page URL
@@ -27,10 +27,19 @@ no inputs the encoder gets ``-an`` — video-only, honestly — rather than
 a faked silent track. Master mute is applied by not passing inputs.
 
 CPU expectations (software x264, veryfast preset, 30 fps):
-  * 1280x720@30  — a modest 2–4 vCPU box is enough; this is the default.
-  * 1920x1080@30 — budget 6–8 vCPUs; encoding latency becomes the risk.
-    Use the fastest preset your CPU allows (``veryfast`` → ``superfast`` →
-    ``ultrafast``) or a hardware encoder build of FFmpeg (out of scope here).
+  * 1920x1080@30 — the default (Phase 46 F: the 1080p live decision;
+    the old 720p30 default silently capped the broadcast below it).
+    Budget 6–8 vCPUs; encoding latency becomes the risk. Use the
+    fastest preset your CPU allows (``veryfast`` → ``superfast`` →
+    ``ultrafast``) or a hardware encoder build of FFmpeg.
+  * 1280x720@30  — explicit fallback for a modest 2–4 vCPU box
+    (``resolution="720p"`` / STREAM_WIDTH=1280 STREAM_HEIGHT=720);
+    never the silent default.
+  * 1080p60 encode is NOT the default: the program capture tier is
+    1080p60, but software-x264 1080p60 needs 8+ fast cores or NVENC
+    (not plumbed into the shell streamer) and ~12 Mbps upload
+    (15–16 Mbps sustained). 1080p30 @ 8000k is the coherent default;
+    raise fps/bitrate explicitly on proven hardware.
 The config exposes width/height/fps/preset so operators can trade quality
 for CPU deliberately.
 
@@ -88,9 +97,9 @@ class StreamConfig:
     """Operator-tunable knobs for the streaming pipeline."""
 
     director_url: str = DEFAULT_DIRECTOR_URL
-    resolution: str = "720p"            # one of RESOLUTIONS
+    resolution: str = "1080p"           # one of RESOLUTIONS (Phase 46 F)
     fps: int = 30
-    video_bitrate: str = "4500k"       # 720p default; raise for 1080p
+    video_bitrate: str = "8000k"       # 1080p30 default; 4500k for 720p fallback
     x264_preset: str = "veryfast"      # ultrafast/superfast/veryfast/... — faster = less CPU
     xvfb_display: str = ":99"
     max_restarts: int = 5              # bounded crash restarts, then FAILED
@@ -174,7 +183,7 @@ class StreamService:
         self,
         destinations_list: List[str],
         custom_rtmp_url: Optional[str] = None,
-        resolution: str = "720p",
+        resolution: str = "1080p",
     ) -> Dict:
         """Start streaming to the given destinations.
 

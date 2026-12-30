@@ -32,7 +32,12 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-fakeredis = pytest.importorskip("fakeredis")
+fakeredis = pytest.importorskip(
+    "fakeredis",
+    reason="fakeredis not installed in this venv (declared in "
+    "pyproject dev deps Phase 46 F; poetry.lock regen pending): "
+    "lifespan monitor proof needs it or a real Redis",
+)
 
 
 def _patch_redis_from_url(monkeypatch):

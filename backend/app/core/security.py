@@ -9,7 +9,7 @@ import secrets
 import threading
 import time
 from typing import Optional, Dict, Tuple
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 
 import jwt
@@ -156,9 +156,9 @@ class SecurityManager:
                 f"Unknown role {role!r}: must be one of {', '.join(VALID_ROLES)}."
             )
         if expires_delta:
-            expire = datetime.utcnow() + expires_delta
+            expire = datetime.now(timezone.utc) + expires_delta
         else:
-            expire = datetime.utcnow() + timedelta(
+            expire = datetime.now(timezone.utc) + timedelta(
                 minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
             )
         
@@ -172,7 +172,7 @@ class SecurityManager:
             "tournament_id": tournament_id,
             "email": email,
             "exp": expire,
-            "iat": datetime.utcnow(),
+            "iat": datetime.now(timezone.utc),
             "type": "access",
         }
         

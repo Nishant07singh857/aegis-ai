@@ -106,6 +106,19 @@ class StoryAutoFlagger:
             "skipped_cooldown": 0,
         }
 
+    def reset(self) -> None:
+        """Drop per-match cooldown/stage state (Phase 46).
+
+        ``_late_game_stage`` is monotonic within a match; without a
+        reset it suppresses the next match's late-game stories.
+        """
+        self._last_flag_at = 0.0
+        self._last_type_attempt = {}
+        self._last_entity_flag = {}
+        self._late_game_stage = 0
+        for key in self.stats:
+            self.stats[key] = 0
+
     # ── candidate entry points (called by the subscriber) ────────
 
     async def on_fight_promoted(

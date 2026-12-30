@@ -23,7 +23,13 @@ from .feed_health_monitor import (
     MultiFeedHealthTracker,
 )
 from .resolution_scaler import ResolutionScaler, ScalerConfig
-from .config import CaptureConfig, load_capture_config, parse_roi
+from .config import (
+    CaptureConfig,
+    CaptureTier,
+    CaptureTierProfile,
+    load_capture_config,
+    parse_roi,
+)
 from .pipeline import FramePipeline, PipelineResult, DetectorOutcome
 from .scrcpy_capture import ScrcpyCapture
 
@@ -47,6 +53,8 @@ __all__ = [
     "ResolutionScaler",
     "ScalerConfig",
     "CaptureConfig",
+    "CaptureTier",
+    "CaptureTierProfile",
     "load_capture_config",
     "parse_roi",
     "FramePipeline",

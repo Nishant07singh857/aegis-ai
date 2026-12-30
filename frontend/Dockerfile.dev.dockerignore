@@ -1,0 +1,11 @@
+# See Dockerfile.dockerignore — repo-root build context, so patterns
+# are repo-root-relative and this file must sit next to the Dockerfile
+# for BuildKit to read it.
+.git
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/coverage
+frontend/.env*
+frontend/*.tsbuildinfo
+frontend/*.log

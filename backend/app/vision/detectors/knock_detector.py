@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from .hud import select_ocr_engine
 from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.knock")
@@ -67,8 +68,10 @@ class KnockDetector(BaseDetector):
     Uses kill feed OCR and HUD indicators.
     """
     
-    def __init__(self):
+    def __init__(self, ocr=None):
         super().__init__(name="knock_detector")
+        self._ocr_engine = ocr
+        self._ocr_tried = ocr is not None
         
         # Kill feed region
         self.feed_region = DetectionBox(
@@ -149,52 +152,67 @@ class KnockDetector(BaseDetector):
         return result
     
     def _extract_feed_text(self, frame: np.ndarray) -> List[str]:
-        """Extract kill feed text from frame"""
-        
-        entries = []
-        
+        """Extract kill feed text via the shared OCR engine.
+
+        NOTE: the OCREngine contract returns one joined string, not
+        per-line boxes, so this yields at most one entry per frame
+        (the old PaddleOCR path yielded one per line but paddleocr is
+        not in the production image, so it yielded nothing at all).
+        _parse_event still requires a knock/kill keyword, so digit-
+        template fallback output can never fabricate an event.
+        """
         try:
-            # cv2 availability probe (the OCR path below does not call
-            # cv2 directly); absent cv2 -> ImportError path, no entries.
-            import importlib.util
-
-            if importlib.util.find_spec("cv2") is None:
-                raise ImportError("cv2 not installed")
-
             h, w = frame.shape[:2]
-            
-            # Extract feed region
             x1 = int(self.feed_region.x * w)
             y1 = int(self.feed_region.y * h)
             x2 = int((self.feed_region.x + self.feed_region.width) * w)
             y2 = int((self.feed_region.y + self.feed_region.height) * h)
-            
             feed_region = frame[y1:y2, x1:x2]
-            
-            if feed_region.size > 0:
-                if not hasattr(self, '_ocr'):
-                    from paddleocr import PaddleOCR
-                    self._ocr = PaddleOCR(
-                        use_angle_cls=True,
-                        lang='en',
-                        use_gpu=True,
-                        show_log=False,
-                    )
-                
-                results = self._ocr.ocr(feed_region, cls=True)
-                
-                if results and results[0]:
-                    for line in results[0]:
-                        if line and len(line) >= 2:
-                            entries.append(line[1][0])
-            
-        except ImportError:
-            pass
+            read = self._ocr_read(
+                feed_region,
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_ ",
+            )
+            if read is None:
+                return []
+            text = read[0].strip()
+            return [text] if text else []
         except Exception as e:
             self._log.error(f"Feed extraction error: {scrub_db_error_text(e)}")
-        
-        return entries
-    
+            return []
+
+    def _get_engine(self):
+        """Lazily selected OCR engine (Phase 46 F).
+
+        Was: direct PaddleOCR instantiation (use_gpu=True) — paddleocr
+        is an optional ml-extra dep, absent from the production image,
+        so these readers always degraded to nothing. Now the shared
+        select_ocr_engine chain (RapidOCR if installed, else
+        Tesseract, else digit templates) with honest None when no
+        engine is available. ``ocr=`` injection is the test seam.
+        """
+        if self._ocr_engine is None and not self._ocr_tried:
+            self._ocr_tried = True
+            try:
+                self._ocr_engine = select_ocr_engine(prefer="rapidocr")
+            except Exception as e:  # no engine at all: honest UNKNOWN
+                self._log.warning(f"OCR engine unavailable: {scrub_db_error_text(e)}")
+        return self._ocr_engine
+
+    def _ocr_read(self, region, whitelist):
+        """(text, confidence) or None; zero confidence is UNKNOWN."""
+        engine = self._get_engine()
+        if engine is None or not getattr(engine, "available", False):
+            return None
+        if region is None or getattr(region, "size", 0) == 0:
+            return None
+        result = engine.read_text(region, whitelist)
+        if not result:
+            return None
+        text, confidence = result
+        if not text or not confidence or confidence <= 0:
+            return None
+        return text, float(confidence)
+
     def _parse_event(self, text: str) -> Optional[KnockInfo]:
         """Parse kill feed text into event. Unknown text -> None."""
         import re

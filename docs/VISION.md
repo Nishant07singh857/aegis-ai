@@ -137,17 +137,28 @@ Requirements: the device must already be visible in `adb devices`
 ```bash
 export AEGIS_CAPTURE_BACKEND=scrcpy
 export AEGIS_ADB_SERIAL=192.168.1.50:5555
-export AEGIS_SCRCPY_MAX_SIZE=960   # encode width cap (px)
-export AEGIS_SCRCPY_MAX_FPS=15
+# Capture tiers (Phase 46): the single-feed vision runtime below is an
+# ANALYSIS consumer; the multi-device manager promotes only the on-air
+# slot to the PROGRAM tier. Defaults need no env at all:
+#   program   1920px / 60 fps / 16 Mbps  (AEGIS_PROGRAM_*)
+#   analysis   960px / 15 fps /  4 Mbps  (AEGIS_ANALYSIS_*;
+#              legacy AEGIS_SCRCPY_MAX_SIZE/MAX_FPS alias analysis only)
 ```
 
 How it works: `ScrcpyCapture` spawns
-`scrcpy -s <serial> --no-display --no-audio --max-size 960 --max-fps 15
---video-codec=h264 --record-format=mkv --record <fifo>`, and a reader
-thread decodes the MKV stream from the FIFO with OpenCV. If the binary
-is missing or the device is unreachable, `start()` raises `RuntimeError`
-with the exact fix — never a fake frame. OpenCV needs ffmpeg support
-(`opencv-python-headless` qualifies).
+`scrcpy -s <serial> --no-display --no-audio --max-size <tier> --max-fps <tier>
+--video-bit-rate <tier> --video-codec=h264 --record-format=mkv --record <fifo>`
+with the slot's tier values, and a reader thread decodes the MKV stream
+from the FIFO with OpenCV. The effective tier per slot is reported in
+`GET /api/v1/video/status` (`capture_tier` / `tier_profile` /
+`tier_summary` / `program_quality_met`) — a program tier capped below
+1920/60 by env override logs a warning and reports
+`meets_1080p60: false`, never a silent 1080p claim. The MJPEG program
+feed (`GET /api/v1/video/feed/{slot}`) follows the slot's tier fps
+(program 60 / analysis 15 by default; `?fps=` may only lower it).
+If the binary is missing or the device is unreachable, `start()` raises
+`RuntimeError` with the exact fix — never a fake frame. OpenCV needs
+ffmpeg support (`opencv-python-headless` qualifies).
 
 ### 3. PC screen capture (free, no phone needed)
 
@@ -184,8 +195,10 @@ All env vars (defaults work out of the box):
 | `AEGIS_ADB_SERIAL` | `""` | Device serial or `ip:port`, e.g. `192.168.1.50:5555` |
 | `AEGIS_ADB_PATH` | `adb` | ADB binary |
 | `AEGIS_SCRCPY_PATH` | `scrcpy` | scrcpy binary |
-| `AEGIS_SCRCPY_MAX_SIZE` | `960` | scrcpy `--max-size` (px) |
-| `AEGIS_SCRCPY_MAX_FPS` | `15` | scrcpy `--max-fps` |
+| `AEGIS_PROGRAM_MAX_SIZE` / `AEGIS_PROGRAM_MAX_FPS` / `AEGIS_PROGRAM_VIDEO_BIT_RATE` | `1920` / `60` / `16000000` | Program (on-air) tier scrcpy `--max-size` / `--max-fps` / `--video-bit-rate` |
+| `AEGIS_ANALYSIS_MAX_SIZE` / `AEGIS_ANALYSIS_MAX_FPS` / `AEGIS_ANALYSIS_VIDEO_BIT_RATE` | `960` / `15` / `4000000` | Analysis tier (all other slots + single-feed runtime) |
+| `AEGIS_SCRCPY_MAX_SIZE` / `AEGIS_SCRCPY_MAX_FPS` | `960` / `15` | Legacy aliases for the **analysis** tier only (`AEGIS_ANALYSIS_*` wins; never caps program) |
+| `AEGIS_SCRCPY_TURN_SCREEN_OFF` | `0` | `1` = scrcpy `--turn-screen-off` (battery/heat; default off so the phone screen stays visible for setup/scrim checks) |
 | `AEGIS_CAPTURE_FPS` | `8` | Target FPS for the poll loop |
 | `AEGIS_CAPTURE_WIDTH` / `AEGIS_CAPTURE_HEIGHT` | `960` / `540` | Preprocess size fed to detectors |
 | `AEGIS_CAPTURE_GRAYSCALE` | `1` | `1` = grayscale before detectors |

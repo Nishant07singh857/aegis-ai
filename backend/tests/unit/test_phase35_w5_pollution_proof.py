@@ -46,7 +46,6 @@ What this file does NOT prove (stated, not hidden):
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 import sys
@@ -137,16 +136,20 @@ def _backend_dir() -> str:
     return str(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("fpdf") is not None,
-    reason="real fpdf2 installed (declared dep): stub never engages, "
-    "app.main legitimately imports real fpdf — teardown proof only "
-    "applies when fpdf is absent (Phase 40 Batch 5)",
-)
+# Phase 46: no longer skipif-gated on fpdf absence — the probe
+# simulates absence with a meta-path blocker, so the stub
+# teardown proof runs whether or not fpdf2 is installed.
 def test_fpdf_stub_teardown_in_fresh_interpreter():
     """The Phase 33 stub context leaves no trace in sys.modules."""
     code = (
         "import importlib.util, sys\n"
+        "class _FpdfBlocker:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'fpdf' or fullname.startswith('fpdf.'):\n"
+        "            raise ModuleNotFoundError(\"No module named 'fpdf' "
+        "(simulated absence, Phase 46)\", name='fpdf')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _FpdfBlocker())\n"
         "assert 'fpdf' not in sys.modules\n"
         "spec = importlib.util.spec_from_file_location(\n"
         "    'dbboot', 'tests/unit/test_phase33_db_boot_fail_fast.py')\n"

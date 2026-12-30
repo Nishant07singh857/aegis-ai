@@ -259,7 +259,7 @@ class TestLayoutParse:
     def detector(self):
         det = KillFeedDetector()
         if not det.ocr_available():
-            pytest.skip("tesseract unavailable")
+            pytest.skip("pytesseract/tesseract unavailable: ocr_available() needs BOTH the pytesseract package (declared in pyproject Phase 46 F; not installed in this venv) and the tesseract binary")
         return det
 
     def test_ar_knock_entry(self, detector):

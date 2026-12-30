@@ -30,7 +30,9 @@ plain JSON on sqlite so unit tests need no metadata surgery).
   no verification — no tap was attempted.)
 ``verification`` carries the executor's TapResult status verbatim
 (verified / failed_stay / blocked_kill_switch / no_device / no_frame /
-identity_unknown) when a tap was attempted, else NULL — never invented.
+identity_unknown / blocked_uncalibrated / blocked_dead_target /
+blocked_unknown_resolution)
+when a tap was attempted, else NULL — never invented.
 """
 
 from __future__ import annotations

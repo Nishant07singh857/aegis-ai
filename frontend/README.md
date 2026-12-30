@@ -14,7 +14,7 @@ API. All data comes from the live backend — no mock data anywhere.
 ```sh
 cd frontend
 cp .env.example .env.local   # edit if your backend is not on localhost:8000
-npm install
+npm ci
 ```
 
 ## Development
@@ -47,7 +47,11 @@ after copying `.next/standalone` and `.next/static`).
 at **build time**. For Docker builds, pass the value as a build-arg:
 
 ```sh
-docker build --build-arg NEXT_PUBLIC_API_URL=http://backend:8000 .
+# Repo-root build context; the value must be an origin the user's
+# BROWSER can reach — a compose service name like http://backend:8000
+# only resolves inside the compose network, never in a browser.
+docker build -f frontend/Dockerfile \
+    --build-arg NEXT_PUBLIC_API_URL=https://api.example.com .
 ```
 
 ## Project layout
@@ -65,5 +69,11 @@ components/
   ui.tsx            Card, Badge, Loading, ErrorState, EmptyState
 ```
 
-Routes `/`, `/teams`, `/broadcast`, `/commentary`, `/admin` each live in
-their own `app/<route>/page.tsx` and are wired to the real backend API.
+Routes `/`, `/teams`, `/broadcast` (incl. `director`, `output`,
+`graphics`, …), `/commentary`, `/admin`, `/analyst`, `/control`,
+`/live`, `/login`, `/observer`, `/overlays`, `/spotter` and `/watch`
+each live in their own `app/<route>/page.tsx` and are wired to the
+real backend API. Shared code lives in top-level `lib/` and
+`components/` (imported as `@/lib/...`, `@/components/...`);
+`app/lib/` and `app/components/` are thin re-export shims for
+relative imports from route pages.

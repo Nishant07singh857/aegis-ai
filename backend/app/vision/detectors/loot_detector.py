@@ -80,7 +80,11 @@ class LootDetector(BaseDetector):
         
         # Death box visual properties
         self.death_box_color = (0, 200, 100)  # Green glow
-        self.death_box_size_range = (20, 80)   # Pixel size range
+        # Area range at the 720p calibration height; scaled by
+        # (frame_h/720)^2 at detection time (Phase 46 C) -- absolute
+        # areas rejected the same death box at 1080p (area x2.25 over
+        # the cap) and admitted relatively-huge blobs at 360p.
+        self.death_box_size_range = (20, 80)
         
         # Air drop visual properties
         self.air_drop_color = (255, 200, 0)    # Yellow/Red smoke
@@ -112,7 +116,7 @@ class LootDetector(BaseDetector):
         
         # Update active objects
         all_detected = death_boxes + air_drops
-        self._update_objects(all_detected)
+        self._update_objects(all_detected, frame_height=h)
         
         result = DetectionResult(
             detector_name=self.name,
@@ -162,11 +166,13 @@ class LootDetector(BaseDetector):
                 mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
             )
             
+            area_scale = (frame.shape[0] / 720.0) ** 2
             for contour in contours:
                 area = cv2.contourArea(contour)
-                
+
                 # Death boxes are small-medium bright spots
-                if area < self.death_box_size_range[0] or area > self.death_box_size_range[1] * 5:
+                if (area < self.death_box_size_range[0] * area_scale
+                        or area > self.death_box_size_range[1] * 5 * area_scale):
                     continue
                 
                 M = cv2.moments(contour)
@@ -184,6 +190,16 @@ class LootDetector(BaseDetector):
                         float(cv2.countNonZero(blob_roi)) / float(bw * bh)
                         if bw > 0 and bh > 0 else 0.0
                     )
+                    # Solid-glow gate (Phase 46 F): a real crate fills
+                    # most of its bbox (filled circle pi/4 ~= 0.79,
+                    # rectangle ~1.0); colour noise fragments fill
+                    # ~0.3 (measured max 0.594 over seeded noise
+                    # frames). Without this, the Phase 46 C area
+                    # scaling admitted ~50 noise "death boxes" per
+                    # 540p noise frame and temporal confirmation
+                    # turned one into a fake loot event.
+                    if fill_ratio < 0.6:
+                        continue
 
                     box = LootInfo(
                         event_id=f"deathbox_{int(time.time()*1000)}_{cx}_{cy}",
@@ -241,11 +257,12 @@ class LootDetector(BaseDetector):
                 mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
             )
             
+            area_scale = (frame.shape[0] / 720.0) ** 2
             for contour in contours:
                 area = cv2.contourArea(contour)
-                
-                # Air drop smoke is large
-                if area < 200:
+
+                # Air drop smoke is large (200px^2 at 720p, scaled)
+                if area < 200 * area_scale:
                     continue
                 
                 M = cv2.moments(contour)
@@ -280,7 +297,8 @@ class LootDetector(BaseDetector):
         
         return drops
     
-    def _update_objects(self, detected: List[LootInfo]) -> None:
+    def _update_objects(self, detected: List[LootInfo],
+                        frame_height: int = 720) -> None:
         """Update active loot objects"""
         
         current_time = time.time()
@@ -291,13 +309,15 @@ class LootDetector(BaseDetector):
             for obj_id, existing in list(self.active_objects.items()):
                 if existing.loot_type != new_obj.loot_type:
                     continue
-                # Check if same object (within 50px)
+                # Same object: within 50px at 720p, scaled with frame
+                # height (Phase 46 C) -- absolute 50px merged distinct
+                # crates at 360p and split one crate at 1080p.
                 dist = np.sqrt(
                     (new_obj.position_x - existing.position_x)**2 +
                     (new_obj.position_y - existing.position_y)**2
                 )
                 
-                if dist < 50:
+                if dist < 50 * (frame_height / 720.0):
                     # Update existing
                     existing.position_x = new_obj.position_x
                     existing.position_y = new_obj.position_y

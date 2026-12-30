@@ -1,0 +1,14 @@
+# BuildKit reads <dockerfile>.dockerignore next to the Dockerfile.
+# All documented builds use the REPO ROOT as context
+# (docker build -f frontend/Dockerfile .), so a plain
+# frontend/.dockerignore was never read and `COPY frontend/ ./`
+# could pull local node_modules/.next/.env* into the builder.
+# Patterns are therefore repo-root-relative.
+.git
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/coverage
+frontend/.env*
+frontend/*.tsbuildinfo
+frontend/*.log

@@ -1,10 +1,45 @@
 # backend/app/services/observer_pilot/executor.py
-"""Phase 29 (W3) — POV tap executor: verified ADB taps + kill-switch.
+"""Phase 29 (W3) — POV tap executor: verified taps + kill-switch.
+
+Phase 46 (Batch B): the tap itself now prefers the scrcpy control
+channel (``scrcpy_control.py``, persistent socket, 5-33 ms class)
+over spawning ``adb shell input tap`` per switch (100-350 ms
+class), with ADB as fallback and the order configurable
+(``ExecutorConfig.tap_route_order``). Fallback safety: a route
+that provably wrote zero bytes (control channel unavailable) falls
+back inside the same attempt; a route whose write may have landed
+does NOT — verification runs first and only the retry uses the
+other route, so a switch is never doubled. Two further guards:
+missing measured calibration is an honest refusal
+(``blocked_uncalibrated``) whenever ``require_calibration`` is in
+force (default: exactly when a scrcpy transport is wired — see
+the LOUD legacy note in config.ExecutorConfig), and an
+injected ``target_status_provider`` is re-read immediately before
+EVERY tap so a player who died/knocked after the decision is
+never tapped (``blocked_dead_target``).
+
+Coordinate semantics (Phase 46 QA): the tap point carries its
+source (frame) resolution. The scrcpy route sends source pixels
+with the source size declared — the server rescales, correct at
+any frame size. The ADB route takes ABSOLUTE device pixels, so
+the point is scaled to the device resolution (calibration
+``device_resolutions`` per serial, a single-resolution
+``device_points`` implication, or a program-tier frame, whose
+size IS the device size). When the device resolution is unknown
+AND the frame is not provably device-size — analysis-tier frame,
+scrcpy transport wired, or explicit ``require_calibration=True``
+— the ADB route REFUSES (zero bytes, falls through to a later
+route; ``blocked_unknown_resolution`` when nothing could tap)
+rather than landing at frame-grid coordinates on a bigger phone.
+The one legacy exception, deliberate and loud: ADB-only, no tier
+declared on the frame, no explicit strictness — the pre-Phase-46
+screencap assumption frame == device size, stamped in the result
+reason whenever it is used.
 
 The executor is the ONE choke point through which every pilot tap
 flows (rule decisions via :meth:`POVTapExecutor.execute`, manual
 overrides via :meth:`POVTapExecutor.execute_target` — same verified
-path, no side door). It turns a target roster index into ONE ADB tap
+path, no side door). It turns a target roster index into ONE tap
 on the feed's own phone, then PROVES the camera moved by re-reading
 the spectated index from fresh frames. A tap that cannot be verified
 is reported as exactly that — never as a success.
@@ -78,8 +113,9 @@ from typing import Any, Callable, Optional, Set, Tuple
 
 import structlog
 
-from .config import ExecutorConfig, TapCalibration
+from .config import ExecutorConfig, ResolvedTapPoint, TapCalibration
 from .rules import POVDecision
+from .scrcpy_control import ControlChannelUnavailable
 from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.observer_pilot.executor")
@@ -90,6 +126,8 @@ logger = structlog.get_logger("aegis.observer_pilot.executor")
 DeviceResolver = Callable[[int, str], Optional[str]]
 FrameProviderFor = Callable[[int, str], Optional[Any]]
 SpectatedReader = Callable[[Any], Optional[int]]
+#: (slot, source, target_index) -> fresh target status (enum/str/None).
+TargetStatusProvider = Callable[[int, str, int], Optional[Any]]
 
 #: TapResult.status values (stable strings — W4 journals them).
 STATUS_VERIFIED = "verified"
@@ -97,6 +135,15 @@ STATUS_FAILED_STAY = "failed_stay"
 STATUS_BLOCKED_KILL_SWITCH = "blocked_kill_switch"
 STATUS_NO_DEVICE = "no_device"
 STATUS_NO_FRAME = "no_frame"
+#: Phase 46: no measured calibration for this serial+resolution and
+#: strict calibration in force — zero taps, never a guessed tap.
+STATUS_BLOCKED_UNCALIBRATED = "blocked_uncalibrated"
+#: Phase 46: target not freshly ALIVE at tap time — zero (further) taps.
+STATUS_BLOCKED_DEAD_TARGET = "blocked_dead_target"
+#: Phase 46 QA: ADB route refused — device resolution unknown and
+#: the frame is not provably device-size, so absolute ADB pixels
+#: cannot be derived honestly. Zero taps sent.
+STATUS_BLOCKED_UNKNOWN_RESOLUTION = "blocked_unknown_resolution"
 #: Reserved for a verification read whose identity never resolved
 #: inside the window. The current flow reports that outcome as
 #: ``failed_stay`` with ``verified_index=None`` (the stay IS the
@@ -153,6 +200,8 @@ class TapResult:
 
     ``status`` is one of: ``verified`` | ``failed_stay`` |
     ``blocked_kill_switch`` | ``no_device`` | ``no_frame`` |
+    ``blocked_uncalibrated`` | ``blocked_dead_target`` |
+    ``blocked_unknown_resolution`` |
     ``identity_unknown`` (reserved — see executor.STATUS_*).
     ``calibrated`` is the calibration honesty flag from
     ``TapCalibration.resolve``: False whenever no tap point was
@@ -171,6 +220,9 @@ class TapResult:
     reason: str
     at: float
     calibrated: bool
+    #: Phase 46: route that sent the last tap ("scrcpy" | "adb" |
+    #: "" when no tap was sent). Fallback detail lives in reason.
+    route: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -183,6 +235,7 @@ class TapResult:
             "reason": self.reason,
             "at": self.at,
             "calibrated": self.calibrated,
+            "route": self.route,
         }
 
 
@@ -261,6 +314,25 @@ def _frame_size(frame: Any) -> Optional[Tuple[int, int]]:
     return width, height
 
 
+def _frame_tier(frame: Any) -> Optional[str]:
+    """Capture tier declared on the frame (``capture_tier``/``tier``
+    attribute, str or enum), or None when the frame declares none.
+
+    Duck-typed on purpose: the capture layer's tier lives on its
+    stream config today, not on every frame object, so absence is
+    normal. EITHER explicit tier proves the frame went through
+    scrcpy --max-size scaling (program caps at 1920, analysis at
+    960), so neither is provably the device size (RE-QA: a 2400px
+    phone's program frame is 1920 wide)."""
+    for attr in ("capture_tier", "tier"):
+        value = getattr(frame, attr, None)
+        value = getattr(value, "value", value)
+        if isinstance(value, str) and value.strip():
+            tier = value.strip().lower()
+            return tier if tier in ("program", "analysis") else None
+    return None
+
+
 def _normalize_config(config: Any) -> ExecutorConfig:
     """Accept the executor's config in any of its plausible shapes.
 
@@ -280,7 +352,10 @@ def _normalize_config(config: Any) -> ExecutorConfig:
     if isinstance(config, TapCalibration):
         return ExecutorConfig(calibration=config)
     kwargs: dict = {}
-    for attr in ("verify_timeout_s", "verify_poll_s"):
+    for attr in (
+        "verify_timeout_s", "verify_poll_s",
+        "tap_route_order", "require_calibration",
+    ):
         value = getattr(config, attr, None)
         if value is not None:
             kwargs[attr] = value
@@ -310,6 +385,14 @@ class POVTapExecutor:
       ``spectated_reader(frame) -> Optional[int]`` — the spectated
       roster index read from one frame (W4 binds ``POVReader``'s
       highlight read); None -> a reader that never resolves identity.
+      ``scrcpy_tap`` — Phase 46 control-channel tapper (anything
+      with ``async tap(serial, x, y, width, height)`` raising
+      ``ControlChannelUnavailable`` for zero-bytes failures);
+      None -> ADB route only, exactly the pre-Phase-46 behaviour.
+      ``target_status_provider(slot, source, target_index)`` —
+      fresh target status re-read before EVERY tap (dead-player
+      guard at the choke point, closing the decision->tap race);
+      None -> no executor-level guard (rules/service gates only).
     """
 
     #: Hard cap on taps per execution: the first tap + exactly one retry.
@@ -323,6 +406,8 @@ class POVTapExecutor:
         device_resolver: Optional[DeviceResolver] = None,
         frame_provider_for: Optional[FrameProviderFor] = None,
         spectated_reader: Optional[SpectatedReader] = None,
+        scrcpy_tap: Any = None,
+        target_status_provider: Optional[TargetStatusProvider] = None,
     ) -> None:
         self.adb = adb
         self.config: ExecutorConfig = _normalize_config(config)
@@ -336,7 +421,45 @@ class POVTapExecutor:
         self.spectated_reader: SpectatedReader = spectated_reader or (
             lambda frame: None
         )
+        self.scrcpy_tap = scrcpy_tap
+        self.target_status_provider = target_status_provider
         self._log = logger.bind(component="pov_tap_executor")
+
+    @property
+    def tap_route_order(self) -> Tuple[str, ...]:
+        """Configured route preference (see ExecutorConfig)."""
+        return self.config.tap_route_order
+
+    @property
+    def require_calibration(self) -> bool:
+        """Effective strict-calibration mode: explicit config wins;
+        default is strict exactly when a scrcpy transport is wired.
+
+        ⚠ Legacy default (Phase 46 QA decision, see
+        config.ExecutorConfig): ADB-only with no explicit setting
+        is NOT strict — uncalibrated estimate taps still fire,
+        flagged ``calibrated=False``. Surfaced loudly via
+        :attr:`uncalibrated_taps_allowed` and the pilot status."""
+        if self.config.require_calibration is not None:
+            return bool(self.config.require_calibration)
+        return self.scrcpy_tap is not None
+
+    @property
+    def uncalibrated_taps_allowed(self) -> bool:
+        """True when this executor may tap an uncalibrated estimate
+        (the legacy ADB-only default, or an explicit operator
+        override). Status surfaces show this verbatim so the mode
+        is never silent."""
+        return not self.require_calibration
+
+    def _available_routes(self) -> list:
+        routes = []
+        for route in self.config.tap_route_order:
+            if route == "scrcpy" and self.scrcpy_tap is not None:
+                routes.append(route)
+            elif route == "adb" and self.adb is not None:
+                routes.append(route)
+        return routes
 
     # ── entry points ─────────────────────────────────────────────
 
@@ -377,6 +500,7 @@ class POVTapExecutor:
             verified_index: Optional[int],
             outcome: str,
             calibrated: bool = False,
+            route: str = "",
         ) -> TapResult:
             full_reason = f"{base_reason} -> {outcome}" if base_reason else outcome
             result = TapResult(
@@ -389,6 +513,7 @@ class POVTapExecutor:
                 reason=full_reason,
                 at=at,
                 calibrated=calibrated,
+                route=route,
             )
             log = self._log.info if status == STATUS_VERIFIED else self._log.warning
             log(
@@ -400,6 +525,7 @@ class POVTapExecutor:
                 taps_sent=taps_sent,
                 verified_index=verified_index,
                 calibrated=calibrated,
+                route=route,
                 reason=full_reason,
             )
             return result
@@ -456,23 +582,77 @@ class POVTapExecutor:
             )
         width, height = size
 
-        # 4) Calibration -> pixel tap point.
-        points, calibrated = self.calibration.resolve(serial, width, height)
-        if not 0 <= target_index < len(points):
+        # 4) Calibration -> tap point WITH its source resolution.
+        #    Fixed per-device pixels (serial+resolution) are used
+        #    EXACTLY; fraction profiles derive source pixels from
+        #    the frame shape as before. Per-route conversion happens
+        #    in _send_tap (scrcpy rescales, ADB needs device pixels).
+        tap_point, calibrated, point_count = (
+            self.calibration.resolve_tap_point(
+                serial, width, height, target_index
+            )
+        )
+        if tap_point is None:
             return _result(
                 STATUS_FAILED_STAY,
                 0,
                 None,
                 f"calibration profile for {width}x{height} has "
-                f"{len(points)} tap points; target index {target_index} "
+                f"{point_count} tap points; target index {target_index} "
                 "does not exist; no tap sent",
                 calibrated=calibrated,
             )
-        x, y = points[target_index].to_pixels(width, height)
+        if not calibrated and self.require_calibration:
+            # Phase 46: missing measured calibration is a refusal,
+            # not a guessed tap — on ANY route (falling back to ADB
+            # with the same estimate would guess just the same).
+            return _result(
+                STATUS_BLOCKED_UNCALIBRATED,
+                0,
+                None,
+                f"no measured calibration for {serial} at {width}x{height} "
+                "(device_points / calibrated profile missing); refusing "
+                "to tap an uncalibrated estimate; no tap sent",
+                calibrated=False,
+            )
+
+        # 4b) Device resolution for the ADB route's absolute pixels.
+        #     Configured/implied calibration size only: NO capture
+        #     tier proves frame == device (program caps at
+        #     --max-size 1920, so a 2400px phone's program frame is
+        #     downscaled — RE-QA). Unknown + any declared tier,
+        #     scrcpy wired, or explicit strictness -> ADB refuses
+        #     in _send_tap. The legacy ADB-only/no-tier case assumes
+        #     frame == device (pre-Phase-46 screencap) and says so
+        #     in the reason.
+        device_resolution = self.calibration.device_resolution(serial)
+        tier = _frame_tier(frame)
+        legacy_frame_is_device = False
+        if device_resolution is None and not (
+            tier is not None
+            or self.scrcpy_tap is not None
+            or self.config.require_calibration is True
+        ):
+            device_resolution = (width, height)
+            legacy_frame_is_device = True
+
+        routes = self._available_routes()
+        if not routes:
+            return _result(
+                STATUS_FAILED_STAY,
+                0,
+                None,
+                f"no tap route available (order={self.tap_route_order}, "
+                f"scrcpy_wired={self.scrcpy_tap is not None}); no tap sent",
+                calibrated=calibrated,
+            )
 
         # 5) Tap + verify, with exactly ONE retry.
         taps_sent = 0
         last_read: Optional[int] = None
+        last_route = ""
+        last_note = ""
+        attempt_routes = list(routes)
         for attempt in (1, 2):
             if not self.control.allows(slot_number):
                 # Kill-switch flipped during resolver/frame awaits or
@@ -484,19 +664,49 @@ class POVTapExecutor:
                     "blocked by pilot kill-switch before tap; "
                     "no further tap sent",
                     calibrated=calibrated,
+                    route=last_route,
                 )
-            taps_sent += 1
-            try:
-                await _maybe_await(self.adb.tap(serial, x, y))
-            except Exception as exc:
+            # Dead-player guard, re-read at the choke point before
+            # EVERY tap: the decision may be stale by tap time.
+            guard = await self._target_alive(slot_number, source_id, target_index)
+            if guard is not None:
                 return _result(
-                    STATUS_FAILED_STAY,
+                    STATUS_BLOCKED_DEAD_TARGET,
                     taps_sent,
                     last_read,
-                    f"adb tap failed on attempt {attempt}: "
-                    f"{scrub_db_error_text(exc)[:160]}; staying",
+                    guard,
                     calibrated=calibrated,
+                    route=last_route,
                 )
+            outcome, route, note, refused_unknown = await self._send_tap(
+                attempt_routes, serial, tap_point, device_resolution,
+                legacy_frame_is_device=legacy_frame_is_device,
+            )
+            if outcome == "unavailable":
+                # Every route provably sent nothing; retrying the
+                # same dead routes would send nothing again. When
+                # the ADB route refused on unknown device resolution
+                # and no tap has been sent at all, that refusal IS
+                # the outcome — name it, don't bury it in failed_stay.
+                status = (
+                    STATUS_BLOCKED_UNKNOWN_RESOLUTION
+                    if refused_unknown and taps_sent == 0
+                    else STATUS_FAILED_STAY
+                )
+                return _result(
+                    status,
+                    taps_sent,
+                    last_read,
+                    f"tap route unavailable on attempt {attempt}: {note}; "
+                    "staying — no tap sent",
+                    calibrated=calibrated,
+                    route=last_route,
+                )
+            taps_sent += 1
+            last_route = route
+            last_note = note
+            # Even an ambiguous send is verified before judging it:
+            # the tap may have landed despite the transport error.
             verified_index, matched = await self._verify_window(
                 slot_number, source_id, target_index
             )
@@ -507,18 +717,155 @@ class POVTapExecutor:
                     STATUS_VERIFIED,
                     taps_sent,
                     target_index,
-                    f"verified: spectated index read back as {target_index} "
-                    f"after tap {attempt} at ({x}, {y}) on {serial}",
+                    f"verified via {route}: spectated index read back as "
+                    f"{target_index} after tap {attempt} at "
+                    f"({tap_point.x}, {tap_point.y}) in "
+                    f"{width}x{height} source space on {serial}"
+                    + (f" ({note})" if note else ""),
                     calibrated=calibrated,
+                    route=last_route,
                 )
+            if outcome == "ambiguous":
+                # The tap may have landed but did not verify: the
+                # retry prefers the OTHER route (a desynced control
+                # stream / broken adb path is not retried first).
+                attempt_routes = [r for r in routes if r != route] or list(routes)
+                if len(attempt_routes) == 1 and attempt_routes[0] == route:
+                    return _result(
+                        STATUS_FAILED_STAY,
+                        taps_sent,
+                        last_read,
+                        f"{route} tap failed on attempt {attempt}: {note}; "
+                        "no other route for retry; staying",
+                        calibrated=calibrated,
+                        route=last_route,
+                    )
         return _result(
             STATUS_FAILED_STAY,
             taps_sent,
             last_read,
             "verification failed after 2 taps: spectated index read back "
             f"as {last_read} (target {target_index}); staying — no "
-            "further taps sent",
+            "further taps sent"
+            + (f" (last transport note: {last_note})" if last_note else ""),
             calibrated=calibrated,
+            route=last_route,
+        )
+
+    # ── tap routes + dead-player guard ───────────────────────────
+
+    async def _send_tap(
+        self,
+        routes: list,
+        serial: str,
+        tap_point: ResolvedTapPoint,
+        device_resolution: Optional[Tuple[int, int]],
+        legacy_frame_is_device: bool = False,
+    ) -> Tuple[str, str, str, bool]:
+        """Send ONE tap through the first working route in ``routes``.
+
+        Per-route coordinates (Phase 46 QA): scrcpy gets source
+        pixels + declared source size (server rescales); ADB gets
+        absolute device pixels scaled from the source resolution —
+        or REFUSES (zero bytes) when ``device_resolution`` is None,
+        because frame-grid coordinates on the real display would
+        land somewhere else entirely.
+
+        Returns ``(outcome, route, note, refused_unknown_resolution)``:
+          * ``"sent"`` — a route accepted the tap;
+          * ``"ambiguous"`` — a route failed after bytes may have
+            been written (tap may have landed: verify, don't re-tap);
+          * ``"unavailable"`` — every route provably sent nothing.
+        Only zero-bytes failures (``ControlChannelUnavailable``, ADB
+        unknown-resolution refusal) fall through to the next route
+        inside the same attempt.
+        """
+        notes = []
+        refused_unknown = False
+        for route in routes:
+            if route == "adb" and device_resolution is None:
+                refused_unknown = True
+                notes.append(
+                    "adb refused: device resolution unknown for "
+                    f"{serial} (frame {tap_point.source_width}x"
+                    f"{tap_point.source_height} is not provably "
+                    "device-size; configure device_resolutions in "
+                    "the calibration file); fallback to next route"
+                )
+                continue
+            try:
+                if route == "scrcpy":
+                    sx, sy, sw, sh = tap_point.for_scrcpy()
+                    await _maybe_await(
+                        self.scrcpy_tap.tap(serial, sx, sy, sw, sh)
+                    )
+                    notes.append(
+                        f"scrcpy declared {sw}x{sh}, server rescales"
+                    )
+                else:
+                    assert device_resolution is not None  # refused above
+                    dx, dy = tap_point.for_device(*device_resolution)
+                    await _maybe_await(self.adb.tap(serial, dx, dy))
+                    if device_resolution != (
+                        tap_point.source_width, tap_point.source_height
+                    ):
+                        notes.append(
+                            f"adb scaled ({tap_point.x}, {tap_point.y}) "
+                            f"from {tap_point.source_width}x"
+                            f"{tap_point.source_height} to ({dx}, {dy}) "
+                            f"on {device_resolution[0]}x"
+                            f"{device_resolution[1]} device"
+                        )
+                    elif legacy_frame_is_device:
+                        notes.append(
+                            "adb coords assumed frame == device size "
+                            "(legacy ADB-only, no device resolution "
+                            "configured)"
+                        )
+            except ControlChannelUnavailable as exc:
+                notes.append(
+                    f"{route} unavailable ({scrub_db_error_text(exc)[:120]}); "
+                    "fallback to next route"
+                )
+                continue
+            except Exception as exc:
+                return (
+                    "ambiguous", route,
+                    scrub_db_error_text(exc)[:160], refused_unknown,
+                )
+            return "sent", route, "; ".join(notes), refused_unknown
+        return (
+            "unavailable", "",
+            "; ".join(notes) or "no route attempted", refused_unknown,
+        )
+
+    async def _target_alive(
+        self, slot_number: int, source_id: str, target_index: int
+    ) -> Optional[str]:
+        """None when the tap may proceed, else the refusal reason.
+
+        No provider wired -> no executor-level guard (legacy). With
+        a provider, only a freshly-read ALIVE target passes: DEAD /
+        KNOCKED / UNKNOWN / missing / provider failure all refuse —
+        an unprovable-alive target is never tapped (0 dead taps)."""
+        if self.target_status_provider is None:
+            return None
+        try:
+            status = await _maybe_await(
+                self.target_status_provider(slot_number, source_id, target_index)
+            )
+        except Exception as exc:
+            return (
+                "dead-player guard: target status unreadable "
+                f"({scrub_db_error_text(exc)[:120]}); no tap sent"
+            )
+        value = getattr(status, "value", status)
+        value = str(value).strip().lower() if value is not None else ""
+        if value == "alive":
+            return None
+        return (
+            f"dead-player guard: target index {target_index} reads "
+            f"{value or 'unknown'} at tap time (not alive); no tap sent"
         )
 
     # ── verification ─────────────────────────────────────────────
@@ -576,7 +923,10 @@ class POVTapExecutor:
 
 
 __all__ = [
+    "STATUS_BLOCKED_DEAD_TARGET",
     "STATUS_BLOCKED_KILL_SWITCH",
+    "STATUS_BLOCKED_UNCALIBRATED",
+    "STATUS_BLOCKED_UNKNOWN_RESOLUTION",
     "STATUS_FAILED_STAY",
     "STATUS_IDENTITY_UNKNOWN",
     "STATUS_NO_DEVICE",
@@ -588,6 +938,7 @@ __all__ = [
     "PilotControl",
     "SpectatedReader",
     "TapResult",
+    "TargetStatusProvider",
     "device_resolver_from_multi_device_manager",
     "no_device_resolver",
 ]

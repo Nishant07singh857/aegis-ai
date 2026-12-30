@@ -60,7 +60,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # curl is required for the container HEALTHCHECK; the apt cache is removed in
 # the same layer so no package lists linger in the image.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl tesseract-ocr \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 aegis \
     && useradd --system --uid 10001 --gid aegis --no-create-home \

@@ -19,6 +19,7 @@ Phase 14 notes:
 
 import asyncio
 import functools
+import math
 import time
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ import numpy as np
 # happens in the main thread rather than lazily inside worker threads.
 import cv2
 from ...db.error_scrub import scrub_db_error_text, scrubbed_exception
+from .config import CaptureTier, CaptureTierProfile
 
 logger = structlog.get_logger("aegis.vision.capture")
 
@@ -156,13 +158,54 @@ class StreamConfig:
     capture_backend: str = "adb_poll"
     adb_path: str = "adb"
     scrcpy_path: str = "scrcpy"
+    # Phase 46: a bare StreamConfig is explicitly ANALYSIS tier
+    # (960/15, the historical defaults). The on-air program feed
+    # must be promoted via apply_tier_profile() -- before Phase 46
+    # this one default silently capped program output too.
+    capture_tier: str = CaptureTier.ANALYSIS.value
     scrcpy_max_size: int = 960
     scrcpy_max_fps: int = 15
+    scrcpy_video_bit_rate: int = 4_000_000
+    scrcpy_turn_screen_off: bool = False
 
     # Processing
     enable_resize: bool = False
     enable_grayscale: bool = False
     roi: Optional[Tuple[int, int, int, int]] = None
+
+    def apply_tier_profile(
+        self, profile: CaptureTierProfile
+    ) -> "StreamConfig":
+        """Apply a tier profile to this source's scrcpy parameters.
+
+        NOTE: scrcpy parameters are fixed at process launch, so a
+        running source must be restarted for the new tier to take
+        effect (MultiDeviceCaptureManager does this on promotion).
+        ``target_fps`` (grabber polling) is the caller's pacing
+        decision and is deliberately not touched here.
+        """
+        self.capture_tier = profile.tier.value
+        self.scrcpy_max_size = profile.max_size
+        self.scrcpy_max_fps = profile.max_fps
+        self.scrcpy_video_bit_rate = profile.video_bit_rate
+        self.scrcpy_turn_screen_off = profile.turn_screen_off
+        return self
+
+    def effective_tier(self) -> Dict[str, Any]:
+        """This source's actual tier parameters as data.
+
+        A corrupted stored ``capture_tier`` string falls back to
+        ANALYSIS with a warning (status paths must not crash);
+        programmatic construction via CaptureTier.coerce raises.
+        """
+        return CaptureTierProfile(
+            CaptureTier.coerce_or_default(
+                self.capture_tier, source="stored capture_tier"),
+            max_size=self.scrcpy_max_size,
+            max_fps=self.scrcpy_max_fps,
+            video_bit_rate=self.scrcpy_video_bit_rate,
+            turn_screen_off=self.scrcpy_turn_screen_off,
+        ).as_dict()
 
 
 class FrameGrabber:
@@ -189,10 +232,20 @@ class FrameGrabber:
 
         # Persistent per-source handles (cv2.VideoCapture, mss, ScrcpyCapture, ...)
         self._handles: Dict[str, Any] = {}
+        # QA fix: capture-session generation per source. A blocking
+        # open runs in a thread asyncio cancellation cannot stop;
+        # without a generation check the orphan thread installed its
+        # (old-tier) handle after stop_capture, and the promoted
+        # restart silently reused it.
+        self._session_generation: Dict[str, int] = {}
 
         # State machine + diagnostics per source
         self._states: Dict[str, SourceState] = {}
         self._last_frame_time: Dict[str, float] = {}
+        # When the current (re)connect attempt began; the watchdog
+        # recycles a handle that has produced no frame for
+        # feed_timeout_s since then (or since the last frame).
+        self._connecting_since: Dict[str, float] = {}
         self._last_error: Dict[str, str] = {}
         self._consecutive_failures: Dict[str, int] = {}
 
@@ -233,6 +286,7 @@ class FrameGrabber:
         self._capture_errors[source_id] = 0
         self._states[source_id] = SourceState.STOPPED
         self._last_frame_time[source_id] = 0.0
+        self._connecting_since[source_id] = 0.0
         self._last_error[source_id] = ""
         self._consecutive_failures[source_id] = 0
         self.health.register_feed(source_id, expected_fps=float(config.target_fps))
@@ -243,6 +297,9 @@ class FrameGrabber:
             type=config.source_type.value,
             resolution=f"{config.target_width}x{config.target_height}",
             fps=config.target_fps,
+            capture_tier=config.capture_tier,
+            scrcpy_max_size=config.scrcpy_max_size,
+            scrcpy_max_fps=config.scrcpy_max_fps,
         )
 
         return source_id
@@ -250,6 +307,10 @@ class FrameGrabber:
     def remove_source(self, source_id: str) -> bool:
         """Remove a capture source"""
         if source_id in self.captures:
+            # Invalidate any in-flight open (orphan thread) first.
+            self._session_generation[source_id] = (
+                self._session_generation.get(source_id, 0) + 1
+            )
             # Cancel capture task
             task = self.capture_tasks.pop(source_id, None)
             if task:
@@ -265,6 +326,7 @@ class FrameGrabber:
             self.sync.unregister_feed(source_id)
             self._states.pop(source_id, None)
             self._last_frame_time.pop(source_id, None)
+            self._connecting_since.pop(source_id, None)
             self._last_error.pop(source_id, None)
             self._consecutive_failures.pop(source_id, None)
 
@@ -286,9 +348,18 @@ class FrameGrabber:
 
         self._running = True
         self._states[source_id] = SourceState.CONNECTING
+        self._connecting_since[source_id] = time.time()
+        generation = self._session_generation.get(source_id, 0) + 1
+        self._session_generation[source_id] = generation
+        # QA fix: a (re)started session must not serve the previous
+        # session's last frame (e.g. analysis-tier frame labelled as
+        # the promoted program feed) while the new stream warms up.
+        buffer = self.frame_buffers.get(source_id)
+        if buffer is not None:
+            buffer.clear()
 
         # Create capture task
-        task = asyncio.create_task(self._capture_loop(config))
+        task = asyncio.create_task(self._capture_loop(config, generation))
         self.capture_tasks[source_id] = task
 
         self._log.info(f"Capture started: {source_id}")
@@ -296,6 +367,12 @@ class FrameGrabber:
 
     async def stop_capture(self, source_id: str) -> bool:
         """Stop capturing from a source"""
+        # Invalidate the session before cancelling: a blocking open
+        # in a worker thread outlives cancellation and must not
+        # install its handle into the next session.
+        self._session_generation[source_id] = (
+            self._session_generation.get(source_id, 0) + 1
+        )
         task = self.capture_tasks.pop(source_id, None)
         if task:
             task.cancel()
@@ -356,6 +433,7 @@ class FrameGrabber:
         handle = self._handles.get(source_id)
         if handle is not None:
             return handle
+        generation = self._session_generation.get(source_id, 0)
 
         if config.source_type == FrameSource.ADB_DEVICE:
             handle = self._open_adb_handle(config)
@@ -378,6 +456,20 @@ class FrameGrabber:
         else:
             raise RuntimeError(f"Unsupported source type: {config.source_type}")
 
+        if self._session_generation.get(source_id, 0) != generation:
+            # Session was stopped/restarted while this open blocked in
+            # a worker thread: close the orphan handle instead of
+            # installing it into the next session (old-tier reuse).
+            for method in ("release", "stop", "close"):
+                fn = getattr(handle, method, None)
+                if callable(fn):
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+            raise RuntimeError(
+                f"capture session for {source_id} superseded during open"
+            )
         self._handles[source_id] = handle
         return handle
 
@@ -397,6 +489,10 @@ class FrameGrabber:
                 max_size=config.scrcpy_max_size,
                 max_fps=config.scrcpy_max_fps,
                 scrcpy_path=config.scrcpy_path,
+                tier=config.capture_tier,
+                video_bit_rate=config.scrcpy_video_bit_rate,
+                turn_screen_off=config.scrcpy_turn_screen_off,
+                stale_after_s=max(1.0, config.feed_timeout_s),
             )
             cap.start()  # raises RuntimeError with install help when unavailable
             return cap
@@ -444,13 +540,25 @@ class FrameGrabber:
     # CAPTURE LOOPS
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    async def _capture_loop(self, config: StreamConfig) -> None:
+    async def _capture_loop(
+        self, config: StreamConfig, generation: Optional[int] = None
+    ) -> None:
         """Main capture loop for a source. Never raises out."""
         source_id = config.source_id
-        period = 1.0 / max(0.5, config.target_fps)
-        backoff = config.reconnect_delay
+        backoff = self._sanitize_backoff(config.reconnect_delay)
 
-        while self._running:
+        while (
+            self._running
+            and source_id in self.captures
+            and (
+                generation is None
+                or self._session_generation.get(source_id, 0) == generation
+            )
+        ):
+            # Pacing re-read every tick: a tier promotion changes
+            # target_fps on the live config and must take effect
+            # without waiting for a process restart.
+            period = 1.0 / max(0.5, config.target_fps)
             loop_start = time.perf_counter()
             try:
                 # (Re)open the handle when needed -- blocking, so thread it.
@@ -472,7 +580,10 @@ class FrameGrabber:
                     self._consecutive_failures[source_id] = 0
                     self._last_error[source_id] = ""
                     self._states[source_id] = SourceState.LIVE
-                    backoff = config.reconnect_delay  # reset backoff on success
+                    self._connecting_since[source_id] = (
+                        self._last_frame_time[source_id])
+                    backoff = self._sanitize_backoff(
+                        config.reconnect_delay)  # reset on success
                     # Phase 22 (W3): health + sync bookkeeping per frame.
                     self.health.record_frame(source_id, timestamp=frame.timestamp)
                     self.health.update_health(source_id)
@@ -491,21 +602,32 @@ class FrameGrabber:
                     # dropped so the next tick attempts a fresh open.
                     misses = self._consecutive_failures[source_id] + 1
                     self._consecutive_failures[source_id] = misses
-                    if misses >= config.reconnect_attempts:
+                    if self._should_recycle(config, misses):
+                        # Phase 46 watchdog: recycle on TIME without a
+                        # frame (feed_timeout_s), not only on a miss
+                        # count. Multi-device used to set
+                        # reconnect_attempts=10**9, so a dropped
+                        # scrcpy handle was never closed/reopened and
+                        # the feed never reconnected.
                         if self._states.get(source_id) != SourceState.RECONNECTING:
-                            self._states[source_id] = SourceState.RECONNECTING
                             self._capture_errors[source_id] += 1
                             self._log.warning(
                                 f"No frames from {source_id} after {misses} "
-                                "attempts -- RECONNECTING"
+                                "attempts -- RECONNECTING (handle recycled)"
                             )
+                        self._states[source_id] = SourceState.RECONNECTING
                         self._last_error[source_id] = (
                             f"no frames received ({misses} consecutive attempts)"
                         )
                         self._close_handle(source_id)
+                        # Fresh handle gets a fresh watchdog window;
+                        # retry rate stays bounded by capped backoff.
+                        self._consecutive_failures[source_id] = 0
+                        self._connecting_since[source_id] = time.time()
                         await asyncio.sleep(backoff)
                         backoff = self._next_backoff(backoff)
-                    self._refresh_feed_state(config)
+                    else:
+                        self._refresh_feed_state(config)
 
             except asyncio.CancelledError:
                 break
@@ -518,9 +640,41 @@ class FrameGrabber:
             elapsed = time.perf_counter() - loop_start
             await asyncio.sleep(max(0.0, period - elapsed))
 
+    @staticmethod
+    def _sanitize_backoff(backoff: float) -> float:
+        """A usable backoff seed: finite, positive, capped at 60s."""
+        try:
+            value = float(backoff)
+        except (TypeError, ValueError):
+            return 1.0
+        if math.isnan(value) or value <= 0:
+            return 1.0
+        return min(60.0, value)
+
     def _next_backoff(self, backoff: float) -> float:
-        """Exponential backoff capped at 60s."""
-        return min(60.0, backoff * 1.5 if backoff >= 1.0 else backoff + 1.0)
+        """Exponential backoff capped at 60s (bounded retry rate)."""
+        value = self._sanitize_backoff(backoff)
+        return min(60.0, value * 1.5 if value >= 1.0 else value + 1.0)
+
+    def _should_recycle(self, config: StreamConfig, misses: int) -> bool:
+        """Watchdog: recycle the handle when it is provably dead.
+
+        Either ``reconnect_attempts`` consecutive misses (legacy
+        knob, itself capped so a huge value cannot disable the
+        watchdog) OR no frame for ``feed_timeout_s`` since the last
+        frame / connect attempt, whichever comes first.
+        """
+        attempts = max(1, min(int(config.reconnect_attempts or 1), 10_000))
+        if misses >= attempts:
+            return True
+        reference = max(
+            self._last_frame_time.get(config.source_id, 0.0),
+            self._connecting_since.get(config.source_id, 0.0),
+        )
+        if reference <= 0:
+            self._connecting_since[config.source_id] = time.time()
+            return False
+        return (time.time() - reference) > max(0.1, config.feed_timeout_s)
 
     async def _note_failure(self, config: StreamConfig, error: str, backoff: float) -> None:
         """Record a failure, flip state, close the stale handle, back off."""
@@ -528,6 +682,9 @@ class FrameGrabber:
         # credentials; scrub before health/last_error/log surfacing.
         error = scrub_db_error_text(error)[:300]
         source_id = config.source_id
+        if source_id not in self.captures:
+            return  # source removed mid-flight; nothing to reconnect
+        backoff = self._sanitize_backoff(backoff)
         self._capture_errors[source_id] += 1
         # Phase 22 (W3): failures count as drops + health errors too.
         self.health.record_frame_drop(source_id)
@@ -537,9 +694,12 @@ class FrameGrabber:
         self._close_handle(source_id)
 
         attempts = self._consecutive_failures[source_id]
-        if attempts >= config.reconnect_attempts:
-            self._states[source_id] = SourceState.RECONNECTING
-        self._refresh_feed_state(config)
+        # An open/capture failure with the handle closed and a retry
+        # scheduled IS reconnecting, from the first failure -- gating
+        # this on reconnect_attempts left state stuck at CONNECTING /
+        # LIVE (stale) whenever that knob was large.
+        self._states[source_id] = SourceState.RECONNECTING
+        self._connecting_since[source_id] = time.time()
 
         self._log.warning(
             f"Capture failure for {source_id} (attempt {attempts}), "
@@ -736,11 +896,24 @@ class FrameGrabber:
     # FRAME RETRIEVAL
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    def get_latest_frame(self, source_id: str) -> Optional[CapturedFrame]:
-        """Get the most recent frame from a source"""
+    def get_latest_frame(
+        self, source_id: str, max_age_s: Optional[float] = None
+    ) -> Optional[CapturedFrame]:
+        """Get the most recent frame from a source.
+
+        ``max_age_s``: when given, a frame older than that is NOT
+        returned (stale frame served as live was a Phase 46 root
+        cause for the program feed). Default None keeps the legacy
+        "last frame, caller checks age" behaviour.
+        """
         buffer = self.frame_buffers.get(source_id)
         if buffer and len(buffer) > 0:
-            return buffer[-1]
+            frame = buffer[-1]
+            if max_age_s is not None and (
+                time.time() - frame.timestamp > max_age_s
+            ):
+                return None
+            return frame
         return None
 
     def get_frame_buffer(self, source_id: str) -> List[CapturedFrame]:
@@ -786,6 +959,11 @@ class FrameGrabber:
                 "buffer_max": config.buffer_size,
                 "errors": self._capture_errors.get(source_id, 0),
                 "fps_target": config.target_fps,
+                # Phase 46: effective tier, so 1080p program claims
+                # are verifiable from status instead of assumed.
+                "capture_tier": config.capture_tier,
+                "tier_profile": config.effective_tier(),
+                "capture_backend": config.capture_backend,
                 "is_active": source_id in self.capture_tasks
                 and not self.capture_tasks[source_id].done(),
                 "last_frame_age_s": round(
@@ -826,6 +1004,7 @@ class FrameGrabber:
             self._capture_errors[source_id] = 0
             self._consecutive_failures[source_id] = 0
             self._last_frame_time[source_id] = 0.0
+            self._connecting_since[source_id] = 0.0
             self._last_error[source_id] = ""
             self.health.register_feed(source_id, expected_fps=float(cfg.target_fps))
             self.sync.register_feed(source_id)

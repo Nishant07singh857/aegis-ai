@@ -518,15 +518,26 @@ class TestL9PytestCovGate:
         assert "--cov-fail-under=60" in ini
         assert "62.89%" in ini
 
-    def test_pytest_cov_is_absent_in_this_env(self):
+    def test_pytest_cov_gate_state_is_honest(self):
+        # Phase 46: this used to skip whenever pytest-cov WAS
+        # installed (asserting only its absence) — an inverted proof
+        # that never ran in a correctly provisioned env. Assert the
+        # honest state either way instead of skipping: cov is a
+        # declared dev dependency, so when present the ini gate must
+        # be the one it enforces; when absent, that absence is the
+        # documented L-9 gap and the ini must still request the gate
+        # (so a provisioned env cannot silently lose it).
         import importlib.util
 
+        ini = _read(BACKEND / "tests/pytest.ini")
+        assert "--cov-fail-under=60" in ini
         if importlib.util.find_spec("pytest_cov") is not None:
-            pytest.skip(
-                "pytest-cov IS installed here — the gate is verifiable "
-                "in this env; see the Phase 36 W5 report (L-9)."
-            )
-        assert importlib.util.find_spec("pytest_cov") is None
+            # Declared in pyproject dev deps — presence is expected,
+            # and the gate above is then actually enforced by
+            # `pytest tests/` (addopts). Nothing to skip.
+            assert "pytest-cov" in _read(BACKEND / "pyproject.toml")
+        else:
+            assert importlib.util.find_spec("pytest_cov") is None
 
     def test_plus_one_is_the_fakeredis_module_skip(self):
         """The 2121-vs-2122 / 2392-vs-2393 outcome discrepancy,
@@ -545,7 +556,7 @@ class TestL9PytestCovGate:
         text = _read(
             BACKEND / "tests/integration/test_phase26_lifespan_monitor.py"
         )
-        assert 'pytest.importorskip("fakeredis")' in text
+        assert 'pytest.importorskip(' in text and '"fakeredis"' in text
         if importlib.util.find_spec("fakeredis") is not None:
             pytest.skip(
                 "fakeredis IS installed here — the module collects "
@@ -572,7 +583,7 @@ class TestL10DocsReissue:
         )
         assert f"{docs_count} top-level tracked" in inventory
         # Headline LOC / endpoints / tests (Phase 40 QA D-4;
-        # constants re-measured Phase 45 freeze, 2026-12-23). Any
+        # constants re-measured Phase 46 freeze, 2026-12-29). Any
         # backend/app edit, new route, or new test function breaks
         # these pins until PROJECT_INVENTORY.md and the constants
         # here are updated in the same commit — that is the point.
@@ -589,8 +600,8 @@ class TestL10DocsReissue:
         # `git archive HEAD`: HEAD-based counting passes pre-commit
         # and breaks when the commit lands (the Phase 37 trap).
         loc = sum(p.read_bytes().count(b"\n") for p in tracked_py)
-        assert loc == 133387
-        assert "133,387" in inventory
+        assert loc == 136719
+        assert "136,719" in inventory
         # Endpoints — AST count, not grep: grep also matches the
         # `@app.get("/items")` example inside the get_db() docstring
         # in backend/app/db/base.py, a false positive. Caveat: a
@@ -626,7 +637,7 @@ class TestL10DocsReissue:
         # to reality; a true check belongs in a CI/collect step.
         # Remeasure with, from backend/: pytest --collect-only -q
         # -o addopts='' --ignore=tests/unit/test_dossier_pdf.py
-        assert "3516 collected" in inventory
+        assert "3706 collected" in inventory
         # Feed event types.
         assert len(FeedEventType) == 17
         assert "| Feed event types (NormalizedEvent) | 17 |" in inventory

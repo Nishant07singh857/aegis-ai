@@ -70,6 +70,14 @@ websockets = "^14.0"
 # ── Screen capture (free, MIT) ─────────────────────────────────────────
 mss = "^10.1.0"
 
+# ── OCR (production) ───────────────────────────────────────────────────
+# hud.py/killfeed.py import pytesseract in the live vision path; it was
+# undeclared, so a clean install silently fell back to digit templates.
+# The tesseract BINARY is also required (apt tesseract-ocr, installed in
+# backend/Dockerfile{,.dev}); without it TesseractEngine.available is
+# False and the honest template fallback runs.
+pytesseract = "^0.3.13"
+
 # ── Utilities ──────────────────────────────────────────────────────
 fpdf2 = "^2.8.0"
 aiofiles = "^24.1.0"
@@ -88,11 +96,21 @@ humanize = "^4.11.0"
 # so `poetry install --only main` (prod Dockerfile) would skip it and
 # the image would have no cv2 provider (Phase 42 QA B3 regression).
 ml = ["torch", "torchvision", "ultralytics", "paddlepaddle", "paddleocr", "onnxruntime"]
+# NOTE (Phase 46 F): rapidocr is deliberately NOT declared yet. The
+# engine (vision/detectors/rapidocr_engine.py) lazy-imports it and
+# falls back honestly, but the current rapidocr 3.x line's onnxruntime
+# floor vs the exact onnxruntime==1.20.1 pin above, its bundled model
+# files, and its accuracy vs Tesseract on labelled frames are all
+# unverified. Pinning blind could break `poetry lock`/the ml extra
+# resolve; add it (optional=true, in ml) only after that measurement.
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.3.0"
 pytest-asyncio = "^0.24.0"
 pytest-cov = "^6.0.0"
+# tests/integration/test_phase26_lifespan_monitor.py imports fakeredis
+# (importorskip hid the missing declaration as a permanent skip).
+fakeredis = "^2.26.0"
 httpx = "^0.28.0"
 black = "^24.10.0"
 isort = "^5.13.0"
@@ -110,6 +128,25 @@ target-version = ["py311"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+# Phase 46: pin the rule set explicitly. Without select, ruff's
+# defaults drift between versions (the dev pin is ^0.8.0 but CI/dev
+# machines may run newer), so "ruff clean" meant different things on
+# different machines. E9 (syntax/runtime errors), F (pyflakes:
+# unused imports/names, undefined names) and B (bugbear: real bug
+# patterns) are the enforced floor; style rules stay unenforced.
+[tool.ruff.lint]
+select = ["E9", "F", "B"]
+ignore = [
+    # B008: function-call defaults are FastAPI's Depends()/Query()
+    # idiom used across every router — not the mutable-default bug
+    # B008 exists to catch.
+    "B008",
+    # B904: raise-inside-except sites deliberately scrub/replace the
+    # original error (DB-error scrubbing contract); chaining with
+    # `from` would re-expose the scrubbed text in tracebacks.
+    "B904",
+]
 
 [tool.mypy]
 python_version = "3.11"

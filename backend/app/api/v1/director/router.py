@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.api.deps import TokenPayload, get_current_user, require_operator
@@ -67,6 +68,8 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/director", tags=["Director"])
+
+logger = structlog.get_logger("aegis.director")
 
 # Phase 44: serialize camera writes — director state and the video
 # layer on-air slot are two stores updated in sequence; concurrent
@@ -342,6 +345,7 @@ async def set_director_camera(
     GET /api/v1/video/status agrees with the director state.
     """
     async with _CAMERA_WRITE_LOCK:
+        prev_slot = director_service.snapshot().get("active_camera")
         try:
             state = await director_service.set_camera(
                 payload.slot, updated_by=user.username
@@ -356,7 +360,95 @@ async def set_director_camera(
         # the video router pulls DB context; both are loaded by main.py).
         from app.api.v1.video.router import multi_device_manager
 
-        await multi_device_manager.set_on_air(payload.slot, set_by=user.username)
+        try:
+            await multi_device_manager.set_on_air(payload.slot, set_by=user.username)
+        except Exception as exc:
+            # Phase 46: two writers, one truth — if the video layer
+            # rejects/fails, roll the director state back to the
+            # previous slot instead of leaving state and feed diverged
+            # (UI showing camera N, feed showing the old slot).
+            # Phase 46 QA: claim rollback ONLY when verified by
+            # re-reading director state. No previous slot, or a
+            # rollback that itself fails / does not take, is an
+            # explicit DIVERGED state in the response and the log —
+            # never a false "rolled back".
+            rolled_back = False
+            diverged = False
+            rollback_error_type = None
+            if prev_slot is None:
+                diverged = True
+            elif prev_slot == payload.slot:
+                pass  # director state already at the requested slot
+            else:
+                try:
+                    await director_service.set_camera(
+                        prev_slot, updated_by=user.username
+                    )
+                except Exception as rollback_exc:
+                    rollback_error_type = type(rollback_exc).__name__
+                try:
+                    current_slot = director_service.snapshot().get(
+                        "active_camera")
+                except Exception:
+                    current_slot = None
+                if rollback_error_type is None and current_slot == prev_slot:
+                    rolled_back = True
+                else:
+                    diverged = True
+            try:
+                current_slot = director_service.snapshot().get("active_camera")
+            except Exception:
+                current_slot = None
+            if diverged:
+                logger.error(
+                    "Director camera state DIVERGED from video layer: "
+                    "video switch failed and director state could not "
+                    "be verified at the previous camera",
+                    previous_camera=prev_slot,
+                    requested_camera=payload.slot,
+                    active_camera=current_slot,
+                    video_error_type=type(exc).__name__,
+                    rollback_error_type=rollback_error_type,
+                )
+            else:
+                logger.warning(
+                    "Director camera switch failed on video layer; "
+                    "director state verified consistent",
+                    previous_camera=prev_slot,
+                    requested_camera=payload.slot,
+                    active_camera=current_slot,
+                    rolled_back=rolled_back,
+                    video_error_type=type(exc).__name__,
+                )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "message": (
+                        "Camera switch failed on the video layer; "
+                        + (
+                            "director state was rolled back to the "
+                            "previous camera"
+                            if rolled_back
+                            else "director state is DIVERGED from the "
+                            "video layer and could not be verified at "
+                            "the previous camera"
+                            if diverged
+                            else "director state is unchanged at the "
+                            "requested camera"
+                        )
+                        + f" (previous_camera={prev_slot}, "
+                        f"requested_camera={payload.slot}, "
+                        f"active_camera={current_slot})."
+                    ),
+                    "rolled_back": True if rolled_back else False,
+                    "diverged": True if diverged else False,
+                    "state": (
+                        "rolled_back" if rolled_back
+                        else "diverged" if diverged
+                        else "unchanged"
+                    ),
+                },
+            ) from exc
         return state
 
 

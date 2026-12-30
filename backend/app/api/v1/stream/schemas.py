@@ -27,7 +27,7 @@ class StreamStartRequest(BaseModel):
         "CUSTOM_RTMP_KEY env var — never put keys in this body.",
     )
     resolution: str = Field(
-        default="720p",
+        default="1080p",
         description=f"One of: {', '.join(RESOLUTIONS)}.",
     )
     director_url: Optional[str] = Field(
@@ -64,7 +64,7 @@ class StreamStatusResponse(BaseModel):
     uptime_seconds: float = 0.0
     destinations_requested: List[str] = []
     destinations_configured: Dict[str, bool] = {}
-    resolution: str = "720p"
+    resolution: str = "1080p"
     fps: int = 30
     director_url: str = ""
     ffmpeg_pid: Optional[int] = None

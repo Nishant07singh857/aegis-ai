@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from .hud import select_ocr_engine
 from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.alive_counter")
@@ -52,8 +53,10 @@ class AliveCounter(BaseDetector):
     Uses OCR to read the number and tracks changes over time.
     """
     
-    def __init__(self):
+    def __init__(self, ocr=None):
         super().__init__(name="alive_counter")
+        self._ocr_engine = ocr
+        self._ocr_tried = ocr is not None
         
         # Counter display region (top-right area)
         self.counter_region = DetectionBox(
@@ -155,62 +158,66 @@ class AliveCounter(BaseDetector):
         offset_x: int,
         offset_y: int,
     ) -> Optional[AliveCountInfo]:
-        """Read alive counter using OCR"""
-        
+        """Read alive counter using the shared OCR engine."""
         try:
-            import cv2
-            
-            # Convert to grayscale
-            gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-            
-            # Threshold to get white text
-            _, thresh = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY)
-            
-            # Use OCR to read number
-            if not hasattr(self, '_ocr'):
-                from paddleocr import PaddleOCR
-                self._ocr = PaddleOCR(
-                    use_angle_cls=False,
-                    lang='en',
-                    use_gpu=True,
-                    show_log=False,
-                )
-            
-            results = self._ocr.ocr(thresh, cls=False)
-            
-            if results and results[0]:
-                numbers = []
-                for line in results[0]:
-                    if line and len(line) >= 2:
-                        text = line[1][0]
-                        # Extract numbers
-                        import re
-                        found_numbers = re.findall(r'\d+', text)
-                        numbers.extend([int(n) for n in found_numbers])
-                
-                if numbers:
-                    # First number is usually players alive
-                    players = numbers[0]
-                    # Second number might be teams
-                    teams = numbers[1] if len(numbers) > 1 else 0  # 0=unknown, never invent players//4
-                    if not (0 < players <= 100) or teams > 16 or (teams and teams > players):
-                        return None
-                    
-                    return AliveCountInfo(
-                        players_remaining=players,
-                        teams_remaining=teams,
-                        display_x=offset_x,
-                        display_y=offset_y,
-                        confidence=0.8,
-                    )
-            
-        except ImportError:
-            self._log.warning("PaddleOCR not available")
+            read = self._ocr_read(region, "0123456789 ")
+            if read is None:
+                return None
+            text, confidence = read
+            import re
+
+            numbers = [int(n) for n in re.findall(r"\d+", text)]
+            if not numbers:
+                return None
+            # First number is usually players alive; second, teams.
+            players = numbers[0]
+            teams = numbers[1] if len(numbers) > 1 else 0  # 0=unknown, never invent players//4
+            if not (0 < players <= 100) or teams > 16 or (teams and teams > players):
+                return None
+            return AliveCountInfo(
+                players_remaining=players,
+                teams_remaining=teams,
+                display_x=offset_x,
+                display_y=offset_y,
+                confidence=confidence,
+            )
         except Exception as e:
             self._log.error(f"Counter OCR error: {scrub_db_error_text(e)}")
-        
         return None
-    
+
+    def _get_engine(self):
+        """Lazily selected OCR engine (Phase 46 F).
+
+        Was: direct PaddleOCR instantiation (use_gpu=True) — paddleocr
+        is an optional ml-extra dep, absent from the production image,
+        so these readers always degraded to nothing. Now the shared
+        select_ocr_engine chain (RapidOCR if installed, else
+        Tesseract, else digit templates) with honest None when no
+        engine is available. ``ocr=`` injection is the test seam.
+        """
+        if self._ocr_engine is None and not self._ocr_tried:
+            self._ocr_tried = True
+            try:
+                self._ocr_engine = select_ocr_engine(prefer="rapidocr")
+            except Exception as e:  # no engine at all: honest UNKNOWN
+                self._log.warning(f"OCR engine unavailable: {scrub_db_error_text(e)}")
+        return self._ocr_engine
+
+    def _ocr_read(self, region, whitelist):
+        """(text, confidence) or None; zero confidence is UNKNOWN."""
+        engine = self._get_engine()
+        if engine is None or not getattr(engine, "available", False):
+            return None
+        if region is None or getattr(region, "size", 0) == 0:
+            return None
+        result = engine.read_text(region, whitelist)
+        if not result:
+            return None
+        text, confidence = result
+        if not text or not confidence or confidence <= 0:
+            return None
+        return text, float(confidence)
+
     def get_players_remaining(self) -> int:
         """Get current players remaining"""
         return self._previous_players

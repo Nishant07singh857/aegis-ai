@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, Float, Integer, String
@@ -23,4 +23,4 @@ class Prediction(Base):
 
     predicted_value: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     confidence: Mapped[Optional[float]] = mapped_column(Float)
-    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    created_at_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

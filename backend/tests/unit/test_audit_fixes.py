@@ -255,7 +255,7 @@ async def test_teams_get_cache_hit_on_second_call():
 @pytest.mark.asyncio
 async def test_rate_limit_degrades_to_single_node_without_redis():
     """No Redis reachable -> in-memory fallback still enforces the limit."""
-    key = f"pytest-degraded-{asyncio.get_event_loop().time()}"
+    key = f"pytest-degraded-{asyncio.get_running_loop().time()}"
     assert await check_rate_limit(key, max_requests=2, window_seconds=60) is True
     assert await check_rate_limit(key, max_requests=2, window_seconds=60) is True
     assert await check_rate_limit(key, max_requests=2, window_seconds=60) is False

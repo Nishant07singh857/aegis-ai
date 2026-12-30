@@ -40,7 +40,7 @@ from typing import (
     AsyncIterator, Dict, List, Optional, Any, Callable, 
     Set, Tuple, Union
 )
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -129,7 +129,9 @@ class BaseEvent(BaseModel):
     event_version: EventVersion = EventVersion.V1_0
     priority: EventPriority = EventPriority.MEDIUM
     timestamp_ms: int = field(default_factory=lambda: int(time.time() * 1000))
-    timestamp_iso: str = field(default_factory=lambda: datetime.utcnow().isoformat())
+    timestamp_iso: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
     source: str = "system"  # agent_id, service_name, etc.
     match_id: Optional[str] = None
     tournament_id: Optional[str] = None
@@ -149,6 +151,13 @@ class EventRecord:
     last_error: Optional[str] = None
     retry_count: int = 0
     max_retries: int = 3
+    # Phase 46 QA: which pipeline stage(s) failed and therefore must
+    # be REDONE by a dead-letter retry — subset of
+    # {"stream", "dispatch", "persist"}. Empty = legacy record whose
+    # only stage was DB persist (the _process_event path). Without
+    # this, a batch-publish record whose xadd failed was "recovered"
+    # by a retry that only DB-persisted it: never in the stream.
+    failed_stages: Set[str] = field(default_factory=set)
 
 @dataclass
 class Subscriber:
@@ -218,6 +227,11 @@ class EventBus:
         
         # State
         self._running: bool = False
+        # Phase 46 QA: connection generation/epoch. disconnect()
+        # bumps it; an in-flight _process_event that started before
+        # the disconnect must not requeue its (stale) record after a
+        # reconnect just because its backoff sleep elapsed later.
+        self._generation: int = 0
         # Phase 38 (C-1): transport mode — "redis" (full: streams +
         # cross-process broadcast) or "memory" (in-process only; the
         # live spine keeps working, persistence/broadcast are off).
@@ -442,6 +456,10 @@ class EventBus:
     async def disconnect(self) -> None:
         """Gracefully disconnect from Redis"""
         self._running = False
+        # Invalidate in-flight work from this connection epoch FIRST,
+        # so a _process_event sleeping in retry backoff cannot
+        # requeue a stale record after drain/reconnect (Phase 46 QA).
+        self._generation += 1
         
         # Cancel all background tasks
         for task in self._listener_tasks:
@@ -466,6 +484,25 @@ class EventBus:
         self._health_check_task = None
         self._background_tasks_started = False
         self._transport = "redis"
+
+        # Phase 46: drain the processing queue — items queued before
+        # disconnect are stale (previous session/match); leaving them
+        # meant a reconnect processed them as if fresh. Dead-letter
+        # entries are KEPT: they are explicitly failed work awaiting
+        # retry, not stale live traffic.
+        drained = 0
+        while True:
+            try:
+                self._processing_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            self._processing_queue.task_done()
+            drained += 1
+        if drained:
+            self._stats["events_dropped"] += drained
+            logger.warning(
+                f"EventBus disconnect dropped {drained} stale queued events"
+            )
         
         # Close connections
         for conn, name in [
@@ -544,12 +581,6 @@ class EventBus:
         record = EventRecord(event=event)
         
         try:
-            # Serialize event
-            event_json = event.model_dump_json()
-            
-            # Compress large events
-            if len(event_json) > self.compression_threshold_bytes:
-                event_json = zlib.compress(event_json.encode()).hex()
 
             # Phase 38 (C-1): Redis transport only — Stream
             # persistence + cross-process Pub/Sub. In memory mode
@@ -557,33 +588,32 @@ class EventBus:
             # below, which is the live spine's actual path (no Redis
             # pub/sub consumer exists in this codebase).
             if self._transport == "redis":
-                # Store in Redis Stream for persistence
-                stream_name = self._get_stream_name(event)
+                # Phase 46: the Redis stage is persistence/broadcast
+                # only — local dispatch below is the live path. A Redis
+                # failure here (e.g. xadd ok, pub/sub down) used to
+                # dead-letter the record and return None, so callers
+                # retried and duplicated an event that was already in
+                # the stream, while local subscribers never saw it.
+                # Isolate it: log, count, and still dispatch once.
+                try:
+                    # Store in Redis Stream for persistence
+                    await self._xadd_record(record)
 
-                await self._redis.xadd(
-                    stream_name,
-                    {
-                        "event_id": event.event_id,
-                        "event_type": event.event_type,
-                        "priority": str(event.priority.value),
-                        "timestamp_ms": str(event.timestamp_ms),
-                        "source": event.source,
-                        "match_id": event.match_id or "",
-                        "data": event_json,
-                    },
-                    maxlen=settings.REDIS_STREAM_MAX_LEN,
-                    approximate=True,
-                )
+                    # Publish for real-time subscribers
+                    channel = f"events:{event.event_type}"
+                    if match_id:
+                        channel = f"match:{match_id}:{event.event_type}"
 
-                # Publish for real-time subscribers
-                channel = f"events:{event.event_type}"
-                if match_id:
-                    channel = f"match:{match_id}:{event.event_type}"
-
-                await self._pubsub_redis.publish(
-                    channel,
-                    event.model_dump_json()
-                )
+                    await self._pubsub_redis.publish(
+                        channel,
+                        event.model_dump_json()
+                    )
+                except RedisError as e:
+                    self._stats["events_failed"] += 1
+                    logger.error(
+                        f"Redis error publishing event {event_type} "
+                        f"(continuing with local dispatch): {_scrubbed_text(e)}"
+                    )
             
             # Dispatch to local subscribers
             await self._dispatch_to_subscribers(record)
@@ -611,6 +641,10 @@ class EventBus:
         except RedisError as e:
             logger.error(f"Redis error publishing event {event_type}: {_scrubbed_text(e)}")
             self._stats["events_failed"] += 1
+            # Failure point unknown (the Redis stage above isolates
+            # its own errors): a dead-letter retry must redo every
+            # stage, at-least-once, before claiming recovery.
+            record.failed_stages = {"stream", "dispatch", "persist"}
             self._add_to_dead_letter(record, str(e))
             return None
 
@@ -657,39 +691,57 @@ class EventBus:
                     success_count += 1
             return success_count
 
+        # Phase 46: success was counted BEFORE execute() ran, so a
+        # partial pipeline failure reported (and statted) events that
+        # never landed, and the exception left callers unable to tell
+        # which ones did — retry duplicated the rest. Execute with
+        # per-command results and count only real successes; failed
+        # commands go to dead letter individually.
+        records: List[EventRecord] = []
+        try:
+            async with self._redis.pipeline() as pipe:
+                for event_type, data in events:
+                    event = BaseEvent(
+                        event_type=event_type,
+                        priority=priority,
+                        match_id=match_id,
+                        data=data,
+                    )
+                    records.append(EventRecord(event=event))
+                    pipe.xadd(
+                        self._get_stream_name(event),
+                        {
+                            "event_id": event.event_id,
+                            "event_type": event.event_type,
+                            "data": event.model_dump_json(),
+                        },
+                        maxlen=settings.REDIS_STREAM_MAX_LEN,
+                        approximate=True,
+                    )
+                results = await pipe.execute(raise_on_error=False)
+        except Exception as e:
+            # Whole-pipeline failure: outcome of every command is
+            # unknown (some may have landed). Report 0 honestly and
+            # do NOT dead-letter — replaying unknown-landed events
+            # would duplicate them.
+            self._stats["events_failed"] += len(events)
+            logger.error(
+                f"Batch publish pipeline failed: {_scrubbed_text(e)}"
+            )
+            return 0
+
         success_count = 0
-        
-        # Use pipeline for batch Redis operations
-        async with self._redis.pipeline() as pipe:
-            for event_type, data in events:
-                event = BaseEvent(
-                    event_type=event_type,
-                    priority=priority,
-                    match_id=match_id,
-                    data=data,
-                )
-                
-                stream_name = self._get_stream_name(event)
-                event_json = event.model_dump_json()
-                
-                pipe.xadd(
-                    stream_name,
-                    {
-                        "event_id": event.event_id,
-                        "event_type": event.event_type,
-                        "data": event_json,
-                    },
-                    maxlen=settings.REDIS_STREAM_MAX_LEN,
-                    approximate=True,
-                )
-                
+        for record, result in zip(records, results):
+            if isinstance(result, Exception):
+                self._stats["events_failed"] += 1
+                # The xadd is the stage that failed; dead-letter
+                # retry must re-xadd, not merely DB-persist.
+                record.failed_stages = {"stream"}
+                self._add_to_dead_letter(record, str(result))
+            else:
                 success_count += 1
-            
-            await pipe.execute()
-        
         self._stats["events_published"] += success_count
         logger.debug(f"Batch published {success_count} events")
-        
         return success_count
     
     def _get_stream_name(self, event: BaseEvent) -> str:
@@ -699,6 +751,32 @@ class EventBus:
         elif event.tournament_id:
             return f"stream:tournament:{event.tournament_id}"
         return "stream:global"
+
+    async def _xadd_record(self, record: EventRecord) -> None:
+        """Write one record to its Redis Stream (the "stream" stage).
+
+        Shared by publish() and dead-letter retry so a retried
+        batch-publish record lands in the stream with the same field
+        shape as a normally published event.
+        """
+        event = record.event
+        event_json = event.model_dump_json()
+        if len(event_json) > self.compression_threshold_bytes:
+            event_json = zlib.compress(event_json.encode()).hex()
+        await self._redis.xadd(
+            self._get_stream_name(event),
+            {
+                "event_id": event.event_id,
+                "event_type": event.event_type,
+                "priority": str(event.priority.value),
+                "timestamp_ms": str(event.timestamp_ms),
+                "source": event.source,
+                "match_id": event.match_id or "",
+                "data": event_json,
+            },
+            maxlen=settings.REDIS_STREAM_MAX_LEN,
+            approximate=True,
+        )
     
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     # SUBSCRIBER MANAGEMENT
@@ -951,36 +1029,85 @@ class EventBus:
                     traceback_text=_scrubbed_traceback(e),
                 )
     
-    async def _process_event(self, record: EventRecord) -> None:
-        """Process a single event"""
-        event = record.event
-        
+    async def _attempt_failed_stages(self, record: EventRecord) -> None:
+        """Redo exactly the stage(s) that failed for ``record``.
+
+        Raises on failure (record left FAILED); on success clears
+        ``failed_stages`` and marks PROCESSED. Never increments
+        ``retry_count`` and never requeues — retry accounting and
+        retention belong to the caller, so one attempt is counted
+        exactly once (Phase 46 QA: the dead-letter loop and
+        _process_event each incremented, and the requeue into a full
+        processing queue silently lost the record).
+
+        RE-QA: each stage is struck from ``failed_stages`` as soon
+        as it completes, so a later stage's failure does not make
+        the next retry redo it (re-xadding duplicates the event in
+        the stream; re-dispatching duplicates local delivery).
+        """
+        if not record.failed_stages:
+            record.failed_stages = {"persist"}
+        record.status = EventStatus.PROCESSING
         try:
-            # Update event status
-            record.status = EventStatus.PROCESSING
-            
-            # Store event in database (async)
-            await self._persist_event(event)
-            
-            # Mark as processed
-            record.status = EventStatus.PROCESSED
-            record.processed_by.append("event_bus")
-            
-        except Exception as e:
+            if "stream" in record.failed_stages:
+                if self._transport != "redis" or self._redis is None:
+                    raise RuntimeError(
+                        "stream stage cannot be retried: event bus is "
+                        f"not on Redis transport (mode={self._transport})"
+                    )
+                await self._xadd_record(record)
+                record.failed_stages.discard("stream")
+            if "dispatch" in record.failed_stages:
+                await self._dispatch_to_subscribers(record)
+                record.failed_stages.discard("dispatch")
+            if "persist" in record.failed_stages:
+                await self._persist_event(record.event)
+                record.failed_stages.discard("persist")
+        except Exception:
             record.status = EventStatus.FAILED
+            raise
+        record.failed_stages = set()
+        record.status = EventStatus.PROCESSED
+        record.processed_by.append("event_bus")
+
+    async def _process_event(self, record: EventRecord) -> None:
+        """Process a single event (processing-queue path: DB persist)."""
+        generation = self._generation
+        if not record.failed_stages:
+            record.failed_stages = {"persist"}
+        try:
+            await self._attempt_failed_stages(record)
+        except Exception as e:
             record.error_count += 1
             record.last_error = _scrubbed_text(e)
-            
-            # Retry or move to dead letter
+
             if record.retry_count < record.max_retries:
+                # The single increment for this retry.
                 record.retry_count += 1
                 # Re-queue with exponential backoff
                 delay = 2 ** record.retry_count
                 await asyncio.sleep(delay)
-                self._enqueue_for_processing(record.event.priority.value, record)
+                if generation != self._generation or not self._running:
+                    # Disconnect happened during backoff: this record
+                    # is stale previous-epoch work. Explicit drop,
+                    # counted — never requeued into the new epoch.
+                    self._stats["events_dropped"] += 1
+                    logger.warning(
+                        "Dropping stale event whose retry backoff "
+                        "spanned a disconnect",
+                        event_id=record.event.event_id,
+                        event_type=record.event.event_type,
+                    )
+                    return
+                if not self._enqueue_for_processing(
+                    record.event.priority.value, record
+                ):
+                    # Queue full and this record was the one dropped:
+                    # retain it in dead letter instead of losing it.
+                    self._add_to_dead_letter(record, _scrubbed_text(e))
             else:
                 self._add_to_dead_letter(record, _scrubbed_text(e))
-    
+
     async def _persist_event(self, event: BaseEvent) -> None:
         """Persist event to the ``event_store`` table for long-term storage.
 
@@ -1038,14 +1165,32 @@ class EventBus:
         # surfaced via status; scrub whatever string arrived.
         record.last_error = _scrubbed_text(error)  # type: ignore[arg-type]
         
-        self._dead_letter_queue.append(record)
+        # Phase 46: never hold the same record twice — a failed
+        # dead-letter retry re-adds it while the original entry may
+        # still be queued, which later looked like two failures.
+        if not any(existing is record for existing in self._dead_letter_queue):
+            self._dead_letter_queue.append(record)
         
         # Trim if too large (Phase 44: cap 0 kept EVERYTHING via
-        # [-0:] == the whole list; cap<=0 means keep none)
+        # [-0:] == the whole list; cap<=0 means keep none).
+        # Phase 46 QA: a trim is an EXPLICIT drop — count and log it,
+        # never silently lose a dead-letter record.
+        dropped = 0
         if self.max_dead_letter_queue <= 0:
+            dropped = len(self._dead_letter_queue)
             self._dead_letter_queue = []
         elif len(self._dead_letter_queue) > self.max_dead_letter_queue:
+            dropped = len(self._dead_letter_queue) - self.max_dead_letter_queue
             self._dead_letter_queue = self._dead_letter_queue[-self.max_dead_letter_queue:]
+        if dropped:
+            self._stats["events_dropped"] += dropped
+            logger.warning(
+                f"Dead letter queue cap dropped {dropped} oldest "
+                "event(s) explicitly",
+                dead_letter_count=len(self._dead_letter_queue),
+            )
+            if not any(existing is record for existing in self._dead_letter_queue):
+                record.status = EventStatus.FAILED
         
         self._stats["dead_letter_size"] = len(self._dead_letter_queue)
         
@@ -1055,27 +1200,63 @@ class EventBus:
             dead_letter_count=len(self._dead_letter_queue)
         )
     
+    async def _retry_dead_letter_once(self, limit: int = 10) -> int:
+        """One dead-letter retry pass; returns how many truly recovered.
+
+        Phase 46 QA contract:
+        * exactly ONE retry_count increment per attempt (the attempt
+          itself neither increments nor requeues into the processing
+          queue, where a full queue could lose the record);
+        * the record STAYS in the dead-letter queue during and after
+          a failed attempt — removed only on verified success, or by
+          the counted cap trim in _add_to_dead_letter;
+        * the retry redoes the stage(s) that actually failed
+          (``record.failed_stages``): a batch-publish record re-xadds
+          to the stream, it is not "recovered" by DB persist alone.
+        """
+        recovered = 0
+        for record in list(self._dead_letter_queue[:limit]):
+            if not any(r is record for r in self._dead_letter_queue):
+                continue  # explicitly dropped since the snapshot
+            record.retry_count += 1
+            try:
+                await self._attempt_failed_stages(record)
+            except Exception as e:
+                record.error_count += 1
+                record.last_error = _scrubbed_text(e)
+                if any(r is record for r in self._dead_letter_queue):
+                    record.status = EventStatus.DEAD_LETTER
+                    self._stats["dead_letter_size"] = len(
+                        self._dead_letter_queue)
+                    logger.warning(
+                        "Dead letter retry failed; event retained "
+                        f"{record.event.event_id}: {_scrubbed_text(e)}"
+                    )
+                else:
+                    # Cap-trimmed (counted) during the attempt: an
+                    # explicit drop — do not resurrect it.
+                    logger.warning(
+                        "Dead letter retry failed for event already "
+                        f"explicitly dropped {record.event.event_id}: "
+                        f"{_scrubbed_text(e)}"
+                    )
+                continue
+            # Verified success: only now does it leave dead letter.
+            self._dead_letter_queue = [
+                r for r in self._dead_letter_queue if r is not record
+            ]
+            self._stats["dead_letter_size"] = len(self._dead_letter_queue)
+            recovered += 1
+            logger.info(f"Dead letter event recovered: {record.event.event_id}")
+        return recovered
+
     async def _process_dead_letter_queue(self) -> None:
         """Background task: periodically retry dead letter events"""
         while self._running:
             try:
                 await asyncio.sleep(30)  # Retry every 30 seconds
-                
-                if not self._dead_letter_queue:
-                    continue
-                
-                # Try to reprocess dead letter events
-                to_retry = self._dead_letter_queue[:10]  # Process 10 at a time
-                
-                for record in to_retry:
-                    try:
-                        record.retry_count += 1
-                        await self._process_event(record)
-                        self._dead_letter_queue.remove(record)
-                        logger.info(f"Dead letter event recovered: {record.event.event_id}")
-                    except Exception as e:
-                        logger.warning(f"Dead letter retry failed: {_scrubbed_text(e)}")
-                        
+                if self._dead_letter_queue:
+                    await self._retry_dead_letter_once()
             except asyncio.CancelledError:
                 break
             except Exception as e:

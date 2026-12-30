@@ -85,17 +85,20 @@ def _run_probe(code: str, timeout: int = 180, extra_env: dict | None = None):
 # ── 1. W2 stub teardown, success path (fresh interpreter) ──────────
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("fpdf") is not None,
-    reason="real fpdf2 installed (declared dep): stub never engages, "
-    "app.main legitimately imports real fpdf — teardown proof only "
-    "applies when fpdf is absent (Phase 40 Batch 5)",
-)
+# Phase 46: fpdf absence simulated in-probe (meta-path blocker);
+# proof runs whether or not fpdf2 is installed.
 def test_w2_module_import_leaves_no_stub():
     """Importing the W2 module must leave sys.modules exactly as
     it was: no fpdf stub, no stub-bound app.main."""
     code = (
         "import sys\n"
+        "class _FpdfBlocker:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'fpdf' or fullname.startswith('fpdf.'):\n"
+        "            raise ModuleNotFoundError(\"No module named 'fpdf' "
+        "(simulated absence, Phase 46)\", name='fpdf')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _FpdfBlocker())\n"
         "sys.path.insert(0, 'tests/unit')\n"
         "assert 'fpdf' not in sys.modules\n"
         "assert 'app.main' not in sys.modules\n"
@@ -130,17 +133,20 @@ def test_w2_module_import_leaves_no_stub():
 # ── 2. W2 stub teardown, failure path (fresh interpreter) ──────────
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("fpdf") is not None,
-    reason="real fpdf2 installed (declared dep): stub never engages, "
-    "app.main legitimately imports real fpdf — teardown proof only "
-    "applies when fpdf is absent (Phase 40 Batch 5)",
-)
+# Phase 46: fpdf absence simulated in-probe (meta-path blocker);
+# proof runs whether or not fpdf2 is installed.
 def test_w2_load_main_module_non_importerror_propagates_and_tears_down():
     """A non-ImportError importing app.main must propagate (never
     a skip) and the stub must still be torn down."""
     code = (
         "import sys\n"
+        "class _FpdfBlocker:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'fpdf' or fullname.startswith('fpdf.'):\n"
+        "            raise ModuleNotFoundError(\"No module named 'fpdf' "
+        "(simulated absence, Phase 46)\", name='fpdf')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _FpdfBlocker())\n"
         "sys.path.insert(0, 'tests/unit')\n"
         "import importlib.util\n"
         "spec = importlib.util.spec_from_file_location(\n"

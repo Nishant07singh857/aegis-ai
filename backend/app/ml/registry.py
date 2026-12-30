@@ -19,6 +19,7 @@ Design notes:
 """
 
 import os
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -93,6 +94,18 @@ class VisionModelRegistry:
         self._session = None
         self._model_path: Optional[Path] = None
         self._onnxruntime_available: Optional[bool] = None
+        # Phase 46: load/get/unload race — concurrent get_detector()
+        # calls could each construct an InferenceSession (100MB+
+        # model) and swap _session/_model_path under each other.
+        # One RLock serialises lifecycle; detect() itself stays
+        # lock-free on the handed-out session.
+        self._lock = threading.RLock()
+        self._detector_overrides: Dict[str, Any] = {}
+        self._load_failed_key = None
+        # QA fix: (path, mtime_ns, size) of the loaded session, so a
+        # model file replaced at the SAME path is reloaded instead
+        # of the idempotent fast-path serving the stale session.
+        self._loaded_key = None
 
     # ── discovery ────────────────────────────────────────────────
 
@@ -145,7 +158,19 @@ class VisionModelRegistry:
 
     # ── lifecycle ────────────────────────────────────────────────
 
+    @staticmethod
+    def _stat_key(model_path: Path):
+        try:
+            stat = model_path.stat()
+            return (str(model_path), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return (str(model_path), None, None)
+
     def load_model(self, path: Optional[str] = None, **detector_overrides) -> bool:
+        with self._lock:
+            return self._load_model_locked(path, **detector_overrides)
+
+    def _load_model_locked(self, path: Optional[str] = None, **detector_overrides) -> bool:
         """
         Load the ONNX model into a shared InferenceSession.
 
@@ -156,6 +181,15 @@ class VisionModelRegistry:
         configuration.
         """
         model_path = Path(path).expanduser() if path else self.resolve_model_path()
+        if (
+            self._session is not None
+            and model_path is not None
+            and self._model_path is not None
+            and Path(self._model_path).resolve() == model_path.resolve()
+            and not detector_overrides
+            and self._loaded_key == self._stat_key(model_path)
+        ):
+            return True  # same unchanged file already loaded (idempotent)
         if model_path is None or not model_path.is_file():
             logger.warning(
                 "no_trained_model",
@@ -207,7 +241,8 @@ class VisionModelRegistry:
             inputs = [i.name for i in session.get_inputs()]
             outputs = [o.name for o in session.get_outputs()]
         except Exception as exc:
-            self._session = None
+            # Phase 46: a failed (re)load must not destroy a working
+            # session — keep serving the previous model.
             self._load_failed_key = fail_key
             logger.warning(
                 "trained_model_load_failed",
@@ -225,6 +260,7 @@ class VisionModelRegistry:
         self._model_path = model_path
         self._detector_overrides = detector_overrides
         self._load_failed_key = None
+        self._loaded_key = fail_key
         logger.info(
             "trained_model_loaded",
             path=str(model_path),
@@ -234,14 +270,29 @@ class VisionModelRegistry:
         return True
 
     def unload(self) -> None:
-        self._session = None
-        self._model_path = None
-        self._detector_overrides = {}
+        with self._lock:
+            self._session = None
+            self._model_path = None
+            self._detector_overrides = {}
+            self._loaded_key = None
         logger.info("trained_model_unloaded")
 
     def refresh(self) -> Dict[str, object]:
-        """Re-check env/file and unload a session whose file vanished."""
-        if self._session is not None and not self.has_model():
+        """Re-check env/file and unload a session whose file vanished.
+
+        Phase 46: an explicitly loaded session (load_model(path))
+        with VISION_MODEL_PATH unset is NOT vanished — has_model()
+        only describes the env route. Unload only when the env
+        points somewhere that no longer exists.
+        """
+        env_path = self.resolve_model_path()
+        if (
+            self._session is not None
+            and env_path is not None
+            and not env_path.is_file()
+            and self._model_path is not None
+            and Path(self._model_path).resolve() == env_path.resolve()
+        ):
             logger.warning("model_file_vanished", action="unloading_session")
             self.unload()
         return self.get_status()
@@ -263,7 +314,16 @@ class VisionModelRegistry:
         if name not in MODEL_DETECTOR_MAP:
             logger.debug("detector_not_supported_by_model", name=name)
             return None
-        if not self.has_model():
+        with self._lock:
+            return self._get_detector_locked(name, **overrides)
+
+    def _get_detector_locked(self, name: str, **overrides) -> Optional[TrainedDetector]:
+        # Phase 46 root cause: has_model() describes only the ENV
+        # route, so an explicitly loaded session (load_model(path)
+        # with VISION_MODEL_PATH unset) was never served — every
+        # caller silently fell back to heuristics. A loaded session
+        # is served as-is; has_model() gates only auto-loading.
+        if self._session is None and not self.has_model():
             logger.debug(
                 "no_model_for_detector",
                 name=name,
@@ -282,7 +342,13 @@ class VisionModelRegistry:
                 "trained_model_path_changed",
                 detail="VISION_MODEL_PATH changed; reloading session",
             )
-            self.unload()
+            # Load-then-swap: load_model replaces the session only
+            # on success, so a corrupt new file keeps the old model.
+            # QA fix: actually SERVE that kept session — returning
+            # None here made the retained session unreachable and
+            # silently dropped to heuristics on every call.
+            if not self.load_model() and self._session is None:
+                return None
         if self._session is None:
             if not self.load_model():
                 return None
@@ -312,11 +378,14 @@ class VisionModelRegistry:
 
 
 _registry: Optional[VisionModelRegistry] = None
+_registry_lock = threading.Lock()
 
 
 def get_registry() -> VisionModelRegistry:
     """Process-wide singleton registry."""
     global _registry
     if _registry is None:
-        _registry = VisionModelRegistry()
+        with _registry_lock:
+            if _registry is None:
+                _registry = VisionModelRegistry()
     return _registry

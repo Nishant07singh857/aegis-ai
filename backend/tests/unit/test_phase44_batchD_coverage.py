@@ -334,11 +334,25 @@ async def test_event_bus_process_failure_retries_then_dead_letters(monkeypatch):
     assert bus._dead_letter_queue == [record]
 
 
-async def test_event_bus_redis_publish_failure_dead_letters():
+async def test_event_bus_redis_publish_failure_degrades_to_local_dispatch():
+    # Phase 46 contract (supersedes the Phase 44 expectation that a
+    # Redis-stage failure dead-lettered and returned None): the Redis
+    # stage is persistence/broadcast only, local dispatch is the live
+    # path. Dead-lettering + returning None made callers retry and
+    # duplicate an event local subscribers had never seen. Now the
+    # event dispatches locally exactly once, publish returns its id,
+    # the degradation is counted in events_failed, and nothing is
+    # dead-lettered for a Redis-stage-only failure.
     from redis.exceptions import RedisError
 
     bus = _memory_bus()
     bus._transport = "redis"
+    seen = []
+
+    async def _record(record):
+        seen.append(record.event.event_type)
+
+    bus.subscribe("local", _record, "kill")
 
     class _BoomRedis:
         async def xadd(self, *a, **k):
@@ -346,9 +360,11 @@ async def test_event_bus_redis_publish_failure_dead_letters():
 
     bus._redis = _BoomRedis()
     result = await bus.publish("kill", {"x": 1}, match_id="m1")
-    assert result is None
-    assert bus._stats["events_failed"] == 1
-    assert len(bus._dead_letter_queue) == 1
+    assert result is not None
+    assert seen == ["kill"]  # local dispatch exactly once
+    assert bus._stats["events_failed"] == 1  # degradation counted
+    assert bus._stats["events_published"] == 1
+    assert bus._dead_letter_queue == []
 
 
 def test_event_bus_dead_letter_cap_trims_oldest():

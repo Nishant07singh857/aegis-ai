@@ -7,7 +7,7 @@ real event bus. Nothing here synthesises data — the simulator adapter
 wraps the output the existing match simulator already publishes.
 """
 
-from .base import BaseFeedAdapter
+from .base import BaseFeedAdapter, IngestConflictError
 from .fight_schema import (
     FightEventCanonical,
     canonical_to_bus_payload,
@@ -24,6 +24,7 @@ from .simulator import SimulatorFeedAdapter
 
 __all__ = [
     "BaseFeedAdapter",
+    "IngestConflictError",
     "FeedEventType",
     "HEADSHOT_TRUSTED_SOURCES",
     "VISION_KILLFEED_SOURCE",

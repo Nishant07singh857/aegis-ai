@@ -16,7 +16,9 @@ Signals (two INDEPENDENT identity signals, by design):
       carries a bright selection frame the other cards do not.
   (b) Nameplate OCR -- the spectated player's name is rendered in a
       dedicated on-screen nameplate region; read with an injectable
-      OCR engine (default: hud.py's ``TesseractEngine``). The digit
+      OCR engine (default: RapidOCR when installed, else hud.py's
+      ``TesseractEngine``; optional roster constraint via
+      ``roster_names``). The digit
       template engine is deliberately NOT used as a fallback here --
       it cannot read names, and an engine that cannot read the region
       must yield None, not noise.
@@ -72,6 +74,7 @@ from .hud import (
     TeamStatusReader,
     TesseractEngine,
 )
+from .rapidocr_engine import UNKNOWN_NAME, RapidOCREngine, match_roster_name
 
 logger = structlog.get_logger("aegis.vision.pov_reader")
 
@@ -165,12 +168,26 @@ class POVReader:
         min_name_confidence: float = 0.3,
         highlight_margin: float = 18.0,
         highlight_min_score: float = 110.0,
+        roster_names=None,
     ) -> None:
         self.team_reader = team_reader or TeamStatusReader()
-        # Default OCR: Tesseract only. When the binary is missing the
-        # engine reports unavailable and the nameplate read is None --
-        # the highlight signal still works on its own.
-        self.ocr: OCREngine = ocr or TesseractEngine()
+        # Default OCR (Phase 46 C): RapidOCR when the optional package
+        # is installed (nameplates are the case it is for), else the
+        # current Tesseract. When neither is usable the engine reports
+        # unavailable and the nameplate read is None -- the highlight
+        # signal still works on its own. The digit template engine is
+        # still never used here: it cannot read names.
+        if ocr is not None:
+            self.ocr: OCREngine = ocr
+        else:
+            rapid = RapidOCREngine()
+            self.ocr = rapid if rapid.available else TesseractEngine()
+        # Optional roster constraint: when registered names are given,
+        # the nameplate read is resolved to the canonical roster name
+        # or UNKNOWN (None + detail) -- never raw/wrong OCR text.
+        # Default None preserves the raw-read contract (roster binding
+        # downstream in POVStateTracker).
+        self.roster_names = list(roster_names) if roster_names else None
         self.nameplate_region = nameplate_region or self.DEFAULT_NAMEPLATE_REGION
         self.min_name_confidence = float(min_name_confidence)
         self.highlight_margin = float(highlight_margin)
@@ -234,6 +251,13 @@ class POVReader:
         # 3) Nameplate OCR (independent identity signal).
         text, conf = self._read_nameplate(frame)
         out.nameplate_confidence = conf
+        if text and self.roster_names:
+            matched = match_roster_name(text, self.roster_names)
+            if matched is None:
+                out.detail["nameplate_roster"] = UNKNOWN_NAME
+                text = None
+            else:
+                text = matched
         if text:
             out.nameplate_text = text
         return out
@@ -266,7 +290,12 @@ class POVReader:
         import cv2
 
         gray = cv2.cvtColor(card, cv2.COLOR_BGR2GRAY)
-        t = 3
+        # Resolution-relative ring (Phase 46 C): 3px was calibrated on
+        # the 720p card (~122px high); at 360p a 3px ring is thicker
+        # than the scaled selection border and dilutes the score with
+        # dark interior (measured 185 vs 255 for the same relative
+        # border), at 1080p it under-samples it.
+        t = max(1, round(3 * card.shape[0] / 122.0))
         ring = np.concatenate([
             gray[:t, :].ravel(), gray[-t:, :].ravel(),
             gray[:, :t].ravel(), gray[:, -t:].ravel(),

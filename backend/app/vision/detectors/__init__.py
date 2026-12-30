@@ -18,6 +18,9 @@ from .zone_detector import ZoneDetector, ZoneInfo
 from .knock_detector import KnockDetector, KnockInfo
 from .healing_detector import HealingDetector, HealingInfo
 from .loot_detector import LootDetector, LootInfo
+from .rapidocr_engine import (
+    RapidOCREngine, UNKNOWN_NAME, match_roster_name, resolve_roster_name,
+)
 from .hud import (
     HUDRegion, ReadStatus, HUDRead,
     OCREngine, TesseractEngine, TemplateDigitEngine, select_ocr_engine,
@@ -43,6 +46,7 @@ __all__ = [
     "LootDetector", "LootInfo",
     "HUDRegion", "ReadStatus", "HUDRead",
     "OCREngine", "TesseractEngine", "TemplateDigitEngine", "select_ocr_engine",
+    "RapidOCREngine", "UNKNOWN_NAME", "match_roster_name", "resolve_roster_name",
     "AliveCountReader", "AliveCountUpdate",
     "ZoneTimerReader",
     "TeamSlotStatus", "TeamStatus", "TeamStatusReader",

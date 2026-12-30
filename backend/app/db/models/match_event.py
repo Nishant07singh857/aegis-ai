@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String
@@ -19,7 +19,7 @@ class MatchEvent(Base):
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
 
     timestamp_ms: Mapped[int] = mapped_column(Integer, nullable=False)
-    real_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    real_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     event_data: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 

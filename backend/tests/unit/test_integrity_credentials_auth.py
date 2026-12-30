@@ -25,7 +25,7 @@ tests/unit/test_users.py) and point app.api.deps at it by monkeypatch.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import jwt as pyjwt
 import pytest
@@ -127,8 +127,8 @@ def test_token_signed_with_old_committed_default_is_rejected():
         "scopes": ["admin"],
         "role": "admin",
         "type": "access",
-        "exp": datetime.utcnow() + timedelta(hours=1),
-        "iat": datetime.utcnow(),
+        "exp": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1),
+        "iat": datetime.now(timezone.utc).replace(tzinfo=None),
     }
     forged = pyjwt.encode(payload, OLD_COMMITTED_DEFAULT, algorithm="HS256")
     assert security_manager.decode_token(forged) is None

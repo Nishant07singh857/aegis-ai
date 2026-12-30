@@ -116,7 +116,7 @@ class MinimapReader(BaseDetector):
         # Vehicle marker color (yellow) — HSV
         self.vehicle_color = ((20, 180, 150), (34, 255, 255))
         
-        # Marker sizes (in pixels at 1080p)
+        # Marker sizes (in pixels at 1080p; gates scale with crop, Phase 46 C)
         self.player_marker_size = 4
         self.vehicle_marker_size = 6
         
@@ -256,6 +256,19 @@ class MinimapReader(BaseDetector):
         """Detect small colored markers (players, vehicles)"""
         
         markers = {}
+        # Resolution-relative gates (Phase 46 C): area/bbox/solid-pixel
+        # thresholds below were absolute pixels calibrated on the 1080p
+        # minimap crop (~500x300). The same marker at 360p (crop
+        # ~167x100) has ~1/9 the area and was rejected by solid_px<8;
+        # at higher resolutions oversized blobs passed. Scale by crop
+        # size, with small quantization floors (a marker cannot be
+        # smaller than a few pixels however low the resolution).
+        mh, mw = hsv.shape[:2]
+        unit = max(0.05, min(mw / 500.0, mh / 300.0))
+        max_area = 50 * unit * unit
+        max_bbox = max(3.0, 14 * unit)
+        min_solid = max(3.0, 8 * unit * unit)
+        min_area = min_size * unit * unit
         
         for name, (lower, upper) in color_ranges.items():
             try:
@@ -264,6 +277,17 @@ class MinimapReader(BaseDetector):
                 upper = np.array(upper, dtype=np.uint8)
                 
                 mask = cv2.inRange(hsv, lower, upper)
+
+                # Density gate (Phase 46 C): markers are dots. If a
+                # marker colour covers >1% of the minimap it is
+                # terrain/noise, not markers -- at 360p a real marker
+                # is ~5 solid px, indistinguishable by size alone from
+                # noise clusters (measured: uniform noise gives
+                # teammate-mask density 11.6%, enemy 2.4%, knocked
+                # 3.3%, vs <0.1% for drawn markers). Rejecting the
+                # whole colour yields UNKNOWN, never 100s of fakes.
+                if float(np.mean(mask > 0)) > 0.01:
+                    continue
 
                 # Find small contours. RETR_LIST (not EXTERNAL): a
                 # white "self" dot INSIDE the white safe-zone ring is
@@ -276,7 +300,7 @@ class MinimapReader(BaseDetector):
                 
                 for i, contour in enumerate(contours):
                     area = cv2.contourArea(contour)
-                    if area < min_size or area > 50:
+                    if area < min_area or area > max_area:
                         continue
 
                     # Compactness gate (H20 regression guard): a real
@@ -285,14 +309,15 @@ class MinimapReader(BaseDetector):
                     # pure area test — with honest HSV ranges they
                     # produced 100+ fake "markers" on pure-noise frames
                     # (caught by test_blank_and_noise_emit_no_cv_events).
-                    # Require >= 8 solid mask pixels in a dot-sized bbox
-                    # filled >= 50% (a filled disc fills ~52-100%).
+                    # Require solid mask pixels (8 at 1080p crop,
+                    # scaled) in a dot-sized bbox filled >= 50%
+                    # (a filled disc fills ~52-100%).
                     bx, by, bw, bh = cv2.boundingRect(contour)
-                    if bw > 14 or bh > 14:
+                    if bw > max_bbox or bh > max_bbox:
                         continue
                     blob = mask[by:by + bh, bx:bx + bw]
                     solid_px = float(cv2.countNonZero(blob))
-                    if solid_px < 8:
+                    if solid_px < min_solid:
                         continue
                     fill = solid_px / float(bw * bh) if bw > 0 and bh > 0 else 0.0
                     if fill < 0.5:
@@ -323,10 +348,23 @@ class MinimapReader(BaseDetector):
             
             mask = cv2.inRange(hsv, lower, upper)
 
-            # Find circles using Hough transform
+            # Find circles using Hough transform. Distances/radii are
+            # resolution-relative (Phase 46 C): the absolute 50/30/200
+            # were calibrated on the 1080p crop (~500x300); a zone ring
+            # at 360p has radius ~27 and fell under minRadius=30, so it
+            # could never be found.
+            mh, mw = mask.shape[:2]
+            unit = max(0.05, min(mw / 500.0, mh / 300.0))
             circles = cv2.HoughCircles(
-                mask, cv2.HOUGH_GRADIENT, dp=1, minDist=50,
-                param1=50, param2=30, minRadius=30, maxRadius=200,
+                mask, cv2.HOUGH_GRADIENT, dp=1,
+                minDist=max(5.0, 50 * unit),
+                # param2 is an accumulator-vote threshold: a smaller
+                # ring has proportionally fewer votes, so it scales
+                # too (the >=50% ring-support gate below is what
+                # rejects noise hallucinations, at every scale).
+                param1=50, param2=max(10.0, 30 * unit),
+                minRadius=max(5, int(round(30 * unit))),
+                maxRadius=max(10, int(round(200 * unit))),
             )
 
             if circles is not None and len(circles) > 0:
@@ -342,11 +380,13 @@ class MinimapReader(BaseDetector):
                 for circle in circles[0][:5]:
                     cx, cy, r = float(circle[0]), float(circle[1]), float(circle[2])
                     # Hough's radius estimate can sit a couple of px
-                    # off a thin drawn ring: a sample counts as
-                    # supported if ANY radius within +-2px has a mask
+                    # off a thin drawn ring (2px at 1080p crop, scaled
+                    # with resolution): a sample counts as supported
+                    # if ANY radius within that tolerance has a mask
                     # pixel at that angle.
+                    tol = max(2, int(round(2 * unit)))  # floor: Hough radius bias ~2px even at 360p
                     supported = np.zeros(len(angles), dtype=bool)
-                    for rr in (r - 2, r - 1, r, r + 1, r + 2):
+                    for rr in range(int(r) - tol, int(r) + tol + 1):
                         xs = np.clip((cx + rr * cos_a).astype(int), 0, mw - 1)
                         ys = np.clip((cy + rr * sin_a).astype(int), 0, mh - 1)
                         supported |= mask[ys, xs] > 0

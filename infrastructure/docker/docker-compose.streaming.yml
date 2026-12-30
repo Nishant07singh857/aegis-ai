@@ -16,10 +16,12 @@
 #      Keys are NEVER written into this file or into code. If you keep them
 #      in a file, use a `.env` next to this command that is git-ignored and
 #      chmod 600. Rotate a key in the platform dashboard if it ever leaks.
-#   2. CPU: 720p30 software x264 (the default below) needs roughly 4 vCPUs
-#      to encode comfortably. The service is capped at 4 CPUs / 4 GB RAM;
-#      raise `deploy.resources.limits` on a bigger host if you move to
-#      1080p, or switch to a hardware encoder (NVENC/QuickSync — not wired
+#   2. CPU: 1080p30 software x264 (the default below, Phase 46 F — the
+#      1080p live decision) needs roughly 6-8 vCPUs to encode
+#      comfortably. The service is capped at 8 CPUs / 4 GB RAM. On a
+#      smaller host set the explicit 720p fallback
+#      (STREAM_WIDTH=1280 STREAM_HEIGHT=720 VIDEO_BITRATE=4500k), or
+#      switch to a hardware encoder (NVENC/QuickSync — not wired
 #      up yet, see docs/STREAMING.md).
 #
 # The streamer renders DIRECTOR_URL in Chromium on a virtual display and
@@ -50,12 +52,13 @@ services:
       # only when compositing downstream. Point it at any single overlay URL
       # (e.g. http://frontend:3000/overlays/scorebug) for a widget-only stream.
       DIRECTOR_URL: ${DIRECTOR_URL:-http://frontend:3000/broadcast/output?bg=brand}
-      # 720p30 software x264 defaults. 1080p60 needs a much stronger CPU —
-      # see the header comment and docs/STREAMING.md.
-      STREAM_WIDTH: ${STREAM_WIDTH:-1280}
-      STREAM_HEIGHT: ${STREAM_HEIGHT:-720}
+      # 1080p30 software x264 defaults (Phase 46 F). 1080p60 encode
+      # needs a much stronger CPU / hardware encoder — see the header
+      # comment and docs/STREAMING.md. 720p is an explicit fallback.
+      STREAM_WIDTH: ${STREAM_WIDTH:-1920}
+      STREAM_HEIGHT: ${STREAM_HEIGHT:-1080}
       STREAM_FPS: ${STREAM_FPS:-30}
-      VIDEO_BITRATE: ${VIDEO_BITRATE:-4500k}
+      VIDEO_BITRATE: ${VIDEO_BITRATE:-8000k}
       VIDEO_PRESET: ${VIDEO_PRESET:-veryfast}
       # Stream keys: env-only. At least one must be set or the container
       # exits with a clear error (no key is ever baked into the image).
@@ -78,7 +81,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "4.0"
+          cpus: "8.0"
           memory: 4G
         reservations:
           cpus: "2.0"

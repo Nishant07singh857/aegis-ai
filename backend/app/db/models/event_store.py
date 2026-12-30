@@ -12,7 +12,7 @@ the event flow continues.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from sqlalchemy import JSON, DateTime, Integer, String
@@ -45,7 +45,7 @@ class EventStore(Base):
     timestamp_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     # When the bus processed the event (may differ from event timestamp).
     processed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.utcnow, nullable=False
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
 
     # Full event payload. sa.JSON (not JSONB) so the table is portable

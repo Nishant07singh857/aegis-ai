@@ -3,7 +3,7 @@
 # AEGIS AI — frontend production image (multi-stage)
 #
 # IMPORTANT ASSUMPTION: frontend/ is a Next.js App Router application built
-# with `output: 'standalone'` in next.config.js, so `npm run build` produces
+# with `output: 'standalone'` in next.config.ts, so `npm run build` produces
 # .next/standalone/server.js. If the sibling frontend build does not enable
 # standalone output, the runner stage below must change to `npm start`.
 #

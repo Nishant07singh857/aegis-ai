@@ -46,7 +46,7 @@ either spelling (404 below).
 import sys
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import ModuleType
 
 import pytest
@@ -189,8 +189,8 @@ def tournament_data():
     return {
         "name": "Integration Test Tournament",
         "description": "Tournament created during integration testing",
-        "start_date": (datetime.utcnow() + timedelta(days=7)).isoformat(),
-        "end_date": (datetime.utcnow() + timedelta(days=10)).isoformat(),
+        "start_date": (datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=7)).isoformat(),
+        "end_date": (datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=10)).isoformat(),
         "organizer": "Test Org",
         "points_per_kill": 1,
         "prize_pool": "₹5,00,000",

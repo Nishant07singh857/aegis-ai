@@ -336,9 +336,9 @@ class TestStreamServiceLifecycle:
 @pytest.mark.unit
 class TestStreamServiceCrashRecovery:
     async def _wait_for_state(self, svc, want, timeout=5.0):
-        deadline = asyncio.get_event_loop().time() + timeout
+        deadline = asyncio.get_running_loop().time() + timeout
         while svc.state != want:
-            if asyncio.get_event_loop().time() > deadline:
+            if asyncio.get_running_loop().time() > deadline:
                 raise AssertionError(
                     f"timed out waiting for state {want}; now {svc.state}"
                 )

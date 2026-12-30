@@ -1,0 +1,31 @@
+# BuildKit reads <dockerfile>.dockerignore next to the Dockerfile.
+# All documented builds use the REPO ROOT as context
+# (docker build -f backend/Dockerfile .), so a plain
+# backend/.dockerignore was never read and the whole repo (incl. the
+# 107 MB backend/models/best.onnx, frontend/node_modules, .env files)
+# was sent as build context. Patterns are repo-root-relative.
+#
+# The Dockerfiles COPY only: backend/pyproject.toml, backend/poetry.lock,
+# backend/app, backend/alembic, backend/alembic.ini. Nothing below may
+# exclude those (best.onnx is bind-mounted at runtime, never COPYed).
+.git
+frontend
+docs
+backend/models
+backend/tests
+backend/scripts
+backend/recordings
+backend/.env
+backend/.env.*
+!backend/.env.example
+backend/**/__pycache__
+backend/**/*.py[cod]
+backend/.pytest_cache
+backend/.ruff_cache
+backend/.mypy_cache
+backend/htmlcov
+backend/.coverage
+backend/.venv
+backend/*.log
+backend/*.tmp
+*.log

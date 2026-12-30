@@ -177,7 +177,7 @@ def test_synthetic_measurement_nameplate_ocr_real_tesseract():
     from app.vision.detectors.hud import TesseractEngine
 
     if not TesseractEngine().available:
-        pytest.skip("tesseract not available in this environment")
+        pytest.skip("pytesseract/tesseract unavailable: ocr_available() needs BOTH the pytesseract package (declared in pyproject Phase 46 F; not installed in this venv) and the tesseract binary")
     reader = POVReader()  # default engine = real Tesseract
     ok = total = 0
     for f in range(8):

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import structlog
@@ -311,7 +311,7 @@ class MatchService:
         if current not in ("scheduled", "lobby", "plane"):
             raise ValueError(f"Cannot start match from status '{current}'")
         match.status = MatchStatus.LIVE
-        match.actual_start_time = datetime.utcnow()
+        match.actual_start_time = datetime.now(timezone.utc)
         await self.session.commit()
         await self.session.refresh(match)
         self._log.info("Match started", match_id=match_id)
@@ -324,13 +324,17 @@ class MatchService:
             raise ValueError(
                 f"Cannot end match from status '{_status_value(match.status)}'"
             )
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         match.status = MatchStatus.FINISHED
         match.actual_end_time = now
         if match.actual_start_time:
-            match.duration_seconds = int(
-                (now - match.actual_start_time).total_seconds()
-            )
+            start = match.actual_start_time
+            if start.tzinfo is None:
+                # Stored naive (e.g. SQLite strips tz from
+                # DateTime(timezone=True) columns): it was written
+                # as UTC, so read it back as UTC.
+                start = start.replace(tzinfo=timezone.utc)
+            match.duration_seconds = int((now - start).total_seconds())
         await self.session.commit()
         await self.session.refresh(match)
         self._log.info("Match ended", match_id=match_id)

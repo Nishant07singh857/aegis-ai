@@ -948,3 +948,22 @@ class DirectorDerivations:
         if kinds is None:
             return list(reversed(self.alerts))
         return [a for a in reversed(self.alerts) if a.get("kind") in kinds]
+
+    def reset(self) -> None:
+        """Drop ALL per-match derivation state (Phase 46).
+
+        A new match starts at zone phase 1 with fresh teams; carrying
+        the previous match's zone clock / rotations / knock sessions
+        across stop/start or a match change suppresses and corrupts
+        the new match's derivations. Config (clock, scale, POI) is
+        kept; only observed state is dropped.
+        """
+        self.zone_clock = ZoneClock()
+        self.rotations = RotationTracker(
+            self.zone_clock, px_per_meter=self.px_per_meter, clock=self._clock
+        )
+        self.fights = FightForecaster(clock=self._clock)
+        self.airdrops = AirdropTracker()
+        self.knocks = KnockSessionTracker(clock=self._clock)
+        self.alerts = []
+        self._position_context = {}

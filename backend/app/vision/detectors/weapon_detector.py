@@ -12,6 +12,7 @@ import numpy as np
 import structlog
 
 from .base_detector import BaseDetector, DetectionResult, DetectionBox, DetectionStatus
+from .hud import select_ocr_engine
 from ...db.error_scrub import scrub_db_error_text
 
 logger = structlog.get_logger("aegis.vision.weapon")
@@ -64,8 +65,10 @@ class WeaponDetector(BaseDetector):
     Uses weapon icon template matching and OCR for ammo.
     """
     
-    def __init__(self):
+    def __init__(self, ocr=None):
         super().__init__(name="weapon_detector")
+        self._ocr_engine = ocr
+        self._ocr_tried = ocr is not None
         
         # Weapon display region (bottom-center HUD)
         self.weapon_region = DetectionBox(
@@ -156,69 +159,82 @@ class WeaponDetector(BaseDetector):
         offset_x: int,
         offset_y: int,
     ) -> Optional[WeaponInfo]:
-        """Detect weapon name and ammo"""
-        
+        """Detect weapon name and ammo via the shared OCR engine."""
         info = WeaponInfo(
             weapon_display_x=offset_x,
             weapon_display_y=offset_y,
         )
-        
         try:
-            import cv2
-            
-            # Try OCR for weapon name
-            if not hasattr(self, '_ocr'):
-                from paddleocr import PaddleOCR
-                self._ocr = PaddleOCR(
-                    use_angle_cls=False,
-                    lang='en',
-                    use_gpu=True,
-                    show_log=False,
-                )
-            
-            gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
-            _, thresh = cv2.threshold(gray, 180, 255, cv2.THRESH_BINARY)
-            
-            results = self._ocr.ocr(thresh, cls=False)
-            
-            if results and results[0]:
-                texts = []
-                for line in results[0]:
-                    if line and len(line) >= 2:
-                        texts.append(line[1][0])
-                
-                # Find weapon name
-                for text in texts:
-                    text_upper = text.upper().strip()
-                    for weapon_name in self.weapon_database:
-                        if weapon_name.upper() in text_upper:
-                            if not info.primary_weapon:
-                                info.primary_weapon = weapon_name
-                                info.weapon_category = self.weapon_database[weapon_name]["category"]
-                                info.max_ammo = self.weapon_database[weapon_name]["max_ammo"]
-                            elif not info.secondary_weapon:
-                                info.secondary_weapon = weapon_name
-                            break
-                
-                # Find ammo count
-                import re
-                for text in texts:
-                    numbers = re.findall(r'\d+', text)
-                    if numbers:
-                        ammo = int(numbers[0])
-                        if ammo <= info.max_ammo:
-                            info.current_ammo = ammo
-                            break
-                
-                info.confidence = 0.7 if info.primary_weapon else 0.3
-            
-        except ImportError:
-            self._log.warning("PaddleOCR not available")
+            read = self._ocr_read(
+                region,
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789- ",
+            )
+            if read is None:
+                return None
+            text, confidence = read
+            text_upper = text.upper().strip()
+            for weapon_name in self.weapon_database:
+                if weapon_name.upper() in text_upper:
+                    if not info.primary_weapon:
+                        info.primary_weapon = weapon_name
+                        info.weapon_category = self.weapon_database[weapon_name]["category"]
+                        info.max_ammo = self.weapon_database[weapon_name]["max_ammo"]
+                    elif not info.secondary_weapon:
+                        info.secondary_weapon = weapon_name
+            if not info.primary_weapon:
+                return None
+            # Ammo: numbers outside the weapon name itself ("M416 30"
+            # must not read ammo=416).
+            import re
+
+            remainder = text_upper
+            for weapon_name in (info.primary_weapon, info.secondary_weapon):
+                if weapon_name:
+                    remainder = remainder.replace(weapon_name.upper(), " ")
+            for found in re.findall(r"\d+", remainder):
+                ammo = int(found)
+                if ammo <= info.max_ammo:
+                    info.current_ammo = ammo
+                    break
+            info.confidence = confidence
         except Exception as e:
             self._log.error(f"Weapon detection error: {scrub_db_error_text(e)}")
-        
-        return info if info.primary_weapon else None
-    
+            return None
+        return info
+
+    def _get_engine(self):
+        """Lazily selected OCR engine (Phase 46 F).
+
+        Was: direct PaddleOCR instantiation (use_gpu=True) — paddleocr
+        is an optional ml-extra dep, absent from the production image,
+        so these readers always degraded to nothing. Now the shared
+        select_ocr_engine chain (RapidOCR if installed, else
+        Tesseract, else digit templates) with honest None when no
+        engine is available. ``ocr=`` injection is the test seam.
+        """
+        if self._ocr_engine is None and not self._ocr_tried:
+            self._ocr_tried = True
+            try:
+                self._ocr_engine = select_ocr_engine(prefer="rapidocr")
+            except Exception as e:  # no engine at all: honest UNKNOWN
+                self._log.warning(f"OCR engine unavailable: {scrub_db_error_text(e)}")
+        return self._ocr_engine
+
+    def _ocr_read(self, region, whitelist):
+        """(text, confidence) or None; zero confidence is UNKNOWN."""
+        engine = self._get_engine()
+        if engine is None or not getattr(engine, "available", False):
+            return None
+        if region is None or getattr(region, "size", 0) == 0:
+            return None
+        result = engine.read_text(region, whitelist)
+        if not result:
+            return None
+        text, confidence = result
+        if not text or not confidence or confidence <= 0:
+            return None
+        return text, float(confidence)
+
     def get_detection_regions(self, frame_width: int, frame_height: int) -> List[DetectionBox]:
         """Get weapon detection region"""
         return [self.weapon_region]

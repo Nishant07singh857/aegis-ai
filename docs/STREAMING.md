@@ -132,9 +132,9 @@ needed, but encoding is the most expensive thing the box does.
 
 | Output | What it needs (approximate) |
 |---|---|
-| 720p30 (default: 1280×720, 30 fps, 4.5 Mbps, `veryfast`) | ~4 vCPUs comfortably. This is the shipped default and the compose file caps the container at 4 CPUs / 4 GB RAM. |
-| 1080p30 | ~6–8 vCPUs with software x264. |
-| 1080p60 | A strong CPU (8+ fast cores) **or** a hardware encoder. |
+| 1080p30 (default: 1920×1080, 30 fps, 8 Mbps, `veryfast`) | ~6–8 vCPUs with software x264. This is the shipped default (Phase 46 F, the 1080p live decision) and the compose file caps the container at 8 CPUs / 4 GB RAM. |
+| 720p30 (explicit fallback: 1280×720, 4.5 Mbps) | ~4 vCPUs comfortably. Set `STREAM_WIDTH=1280 STREAM_HEIGHT=720 VIDEO_BITRATE=4500k` on a smaller host — a deliberate downgrade, never the silent default. |
+| 1080p60 | A strong CPU (8+ fast cores) **or** a hardware encoder, plus ~12 Mbps upload (15–16 Mbps sustained). The program *capture* tier is 1080p60; the default *encode* is 1080p30 until the rig proves 60. |
 
 Hardware encoding (NVIDIA NVENC, Intel QuickSync) is the usual answer for
 1080p60 on modest hardware. The NVENC half of that story already exists in
@@ -154,8 +154,11 @@ Rules of thumb:
 
 - One encode feeds all platforms (the tee muxer), so adding Twitch to a
   YouTube stream costs almost no extra CPU — only network upload.
-- Upload bandwidth matters: budget ~6 Mbps up per 720p30 stream destination
-  headroom (bitrate + overhead + spikes).
+- Upload bandwidth matters: budget ~10 Mbps up per 1080p30 stream
+  destination headroom (8 Mbps bitrate + overhead + spikes). Note the
+  tee sends the SAME bitrate to every destination: Twitch caps most
+  channels near 6 Mbps, so drop `VIDEO_BITRATE=6000k` when Twitch is
+  a destination.
 - If the picture stutters, you are CPU-bound: drop to a
   faster preset (`VIDEO_PRESET=ultrafast`, lower quality) or fewer pixels
   (`STREAM_WIDTH=960 STREAM_HEIGHT=540`). (There is no stream audio to judge
@@ -194,7 +197,7 @@ What happens: the `streamer` service waits for the frontend, opens the
 broadcast director output page
 (`http://frontend:3000/broadcast/output?bg=brand` by default — the full-frame
 layout built for headless capture, with an opaque branded plate) in Chromium
-on a virtual display, captures it at 1280×720 @ 30 fps, encodes x264, and
+on a virtual display, captures it at 1920×1080 @ 30 fps (default), encodes x264, and
 pushes to every platform whose key you set. You are live within about half a
 minute of the page loading.
 
@@ -221,9 +224,9 @@ a host reboot; start it when you mean to go live.
 | `FEED_TOKEN` | *(empty)* | Pre-minted short-lived feed token (Phase 32, K-C1). Either this or `AEGIS_BACKEND_URL` + `AEGIS_API_KEY` is required for `/broadcast/output` captures. |
 | `AEGIS_BACKEND_URL` | `http://backend:8000` (compose default) | Backend origin used to mint a feed token. |
 | `AEGIS_API_KEY` | *(empty)* | Operator API key used to mint a feed token. |
-| `STREAM_WIDTH` / `STREAM_HEIGHT` | `1280` / `720` | Capture resolution. |
+| `STREAM_WIDTH` / `STREAM_HEIGHT` | `1920` / `1080` | Capture resolution (720p = explicit fallback). |
 | `STREAM_FPS` | `30` | Capture frame rate. |
-| `VIDEO_BITRATE` | `4500k` | x264 target bitrate (`k` or `M` suffix). |
+| `VIDEO_BITRATE` | `8000k` | x264 target bitrate (`k` or `M` suffix). |
 | `VIDEO_PRESET` | `veryfast` | x264 preset; `ultrafast` = less CPU, lower quality; `medium` = more CPU, better quality. |
 
 ### Troubleshooting
@@ -288,7 +291,7 @@ today and the easiest way to combine AEGIS graphics with a human caster.
   with no audio inputs the encoder gets `-an` rather than a faked silent
   track). If a platform requires an audio track, that is future work —
   nothing is faked today.
-- **The picture is the web UI**, captured at 720p. It looks like a broadcast
+- **The picture is the web UI**, captured at 1080p by default. It looks like a broadcast
   graphics package, not a game client — because that is what it is.
 
 The path to a real match broadcast is: connect observer phones in BGMI

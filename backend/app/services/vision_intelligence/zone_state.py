@@ -51,6 +51,15 @@ class ZoneAnalyticsState:
         #: came from the source stream itself, never from a guess).
         self.team_names: Dict[str, str] = {}
 
+    def reset(self) -> None:
+        """Drop all observed zone state (Phase 46: next match / stop).
+
+        Keeps only the calibrated scale; phase/geometry/pull history
+        from a finished match must not leak into the next one.
+        """
+        px_per_meter = self.px_per_meter
+        self.__init__(px_per_meter=px_per_meter)
+
     # ── zone geometry ────────────────────────────────────────────
 
     def update_zone(self, payload: Dict[str, Any], ts: Optional[float] = None) -> bool:

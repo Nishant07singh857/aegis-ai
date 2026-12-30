@@ -107,6 +107,10 @@ class LazyTrackerProvider:
         self._bus = bus
         self._cache: Dict[str, TeamTrackers] = {}
 
+    def reset(self) -> None:
+        """Drop cached per-team trackers (Phase 46: next match)."""
+        self._cache.clear()
+
     def __call__(self, team_id: str, team_name: Optional[str]) -> TeamTrackers:
         cached = self._cache.get(team_id)
         if cached is not None:
@@ -261,6 +265,9 @@ class VisionIntelligenceService:
         # healing events — amounts are never invented, counts are real).
         self._team_counters: Dict[str, Dict[str, int]] = {}
         self._last_error = ""
+        # Phase 46: match this state belongs to; a different match_id
+        # on the stream means a new match — reset before handling it.
+        self._current_match_id: Optional[str] = None
 
     # ── lifecycle ────────────────────────────────────────────────
 
@@ -281,14 +288,56 @@ class VisionIntelligenceService:
             px_per_meter=self.px_per_meter,
         )
 
-    def stop(self) -> None:
-        if not self._started:
-            return
+    def reset_match_state(self) -> None:
+        """Drop ALL per-match state (Phase 46).
+
+        stop()/restart and a match_id change both land here: zone
+        phase/geometry, derivations, anti-cheat windows, per-team
+        alive/down/counters and transition edge-state from a finished
+        match otherwise suppress or corrupt the next match (e.g. a
+        stale late-zone phase making early-zone events look like
+        regressions). Config and wiring are kept.
+        """
+        self.zone_state.reset()
+        self.derivations.reset()
         try:
-            self._bus.unsubscribe(SUBSCRIBER_ID)
+            self.anti_cheat.reset()
         except Exception:  # pragma: no cover - defensive
             pass
-        self._started = False
+        reset_trackers = getattr(self._tracker_provider, "reset", None)
+        if callable(reset_trackers):
+            reset_trackers()
+        reset_flagger = getattr(self.story_flagger, "reset", None)
+        if callable(reset_flagger):
+            reset_flagger()
+        self.unsaved_flags = []
+        self.stats = SubscriberStats()
+        self._team_status_prev = {}
+        self._last_zone_pull_ts = None
+        self._shape_alert_state = {}
+        self._map_id = None
+        self._observed = {
+            "team_id": None, "team_name": None, "slot_number": None,
+            "hp": {}, "boost": {}, "alive_count": None,
+            "team_status": None, "updated_at": None,
+        }
+        self._team_alive = {}
+        self._team_downs = {}
+        self._known_fight_ids = set()
+        self._potential_fight_emitted = {}
+        self._team_counters = {}
+        self._current_match_id = None
+
+    def stop(self) -> None:
+        if self._started:
+            try:
+                self._bus.unsubscribe(SUBSCRIBER_ID)
+            except Exception:  # pragma: no cover - defensive
+                pass
+            self._started = False
+        # Even when never started, stop() is the lifecycle boundary:
+        # a later start() must begin from clean per-match state.
+        self.reset_match_state()
 
     @property
     def running(self) -> bool:
@@ -304,6 +353,15 @@ class VisionIntelligenceService:
         if not isinstance(data, dict):
             return
         match_id = getattr(event, "match_id", None) or data.get("match_id")
+        if match_id:
+            match_id = str(match_id)
+            if self._current_match_id is None:
+                self._current_match_id = match_id
+            elif match_id != self._current_match_id:
+                # Next match on the same process: previous match's
+                # state must not suppress/corrupt this one.
+                self.reset_match_state()
+                self._current_match_id = match_id
         ts = None
         raw_ts = data.get("timestamp")
         if isinstance(raw_ts, (int, float)) and raw_ts > 0:

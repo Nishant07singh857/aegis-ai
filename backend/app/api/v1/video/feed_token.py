@@ -170,13 +170,16 @@ def verify_feed_token(
     future, and a constant-time HMAC match. No slot check here — the
     token is feed-wide by design (see module docstring).
     """
-    if not token:
+    # Phase 46: never-raises means non-str too — a truthy int/bytes/
+    # list token used to raise AttributeError at token.split(), and a
+    # non-str secret at key.encode(). Fail closed on type.
+    if not isinstance(token, str) or not token:
         return False
     try:
         key = secret if secret is not None else _signing_secret()
     except RuntimeError:
         return False  # no signing key configured: fail closed
-    if not key:
+    if not isinstance(key, str) or not key:
         return False
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != _TOKEN_VERSION:
